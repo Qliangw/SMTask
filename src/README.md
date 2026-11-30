@@ -37,6 +37,10 @@
 | `escalation_agent_decision` | 决策者 | 给出重试、取消或转用户 |
 | `user_decision` | 用户 | 给出重试、接受或取消，必须附用户原话 |
 | `cancel` | 总管或决策者 | 撤销任务 |
+| `user_retry` | 系统 | 用户决定重试后自动重派 |
+| `escalation_agent_retry` | 系统 | 决策者决定重试后自动重派 |
+| `escalation_notified` | 系统 | 需用户决策的通知已发出 |
+| `escalation_notify_failed` | 系统 | 需用户决策的通知发送失败，**不迁移** |
 | `recovery_unresolved` | 系统 | 重启后找到无法恢复跟踪的任务，**不迁移** |
 
 ## 3. 状态图
@@ -45,13 +49,12 @@
 stateDiagram-v2
     [*] --> created : create
 
-    created --> running : dispatch [检查通过] / 发送任务
-    created --> failed : dispatch [检查不通过]
+    created --> running : dispatch [检查通过] / 先落库再发送任务
     created --> cancelled : cancel
 
     running --> reported : report [结果非空且轮次匹配] / 保存结果
     running --> failed : report_empty
-    running --> failed : dispatch_failed_async [明确未接单]
+    running --> failed : dispatch_failed_async [明确未接单或远端终态]
     running --> cancelled : cancel
 
     reported --> done : accept / 记录验收说明
@@ -60,7 +63,6 @@ stateDiagram-v2
     reported --> cancelled : cancel
 
     rejected --> running : redispatch [检查通过] / 自动重派
-    rejected --> failed : redispatch [检查不通过]
     rejected --> cancelled : cancel
 
     escalated --> running : escalation_agent_decision(retry) / 重派
@@ -87,30 +89,30 @@ stateDiagram-v2
 | # | 起点 | 事件 | 条件 | 终点 | 动作 |
 |---|---|---|---|---|---|
 | 1 | `[*]` | `create` | | `created` | 保存目标、承办人、验收标准、原会话 |
-| 2 | `created` | `dispatch` | 通过派发前检查 | `running` | 记录派发轮次，发送任务 |
-| 3 | `created` | `dispatch` | 派发前检查不通过 | `failed` | 记录原因 |
-| 4 | `created` | `cancel` | | `cancelled` | 记录撤销原因 |
-| 5 | `running` | `report` | 结果非空，且派发轮次匹配 | `reported` | 保存结果，通知原会话 |
-| 6 | `running` | `report_empty` | 结果为空 | `failed` | 记录“专家返回空结果” |
-| 7 | `running` | `dispatch_failed_async` | 承办人明确拒绝 | `failed` | 停止轮询，通知总管 |
-| 8 | `running` | `cancel` | | `cancelled` | 停止轮询 |
-| 9 | `reported` | `accept` | | `done` | 记录验收说明 |
-| 10 | `reported` | `reject` | 打回后次数 < `maxRejects` | `rejected` | 记录原因，准备自动重派 |
-| 11 | `reported` | `reject` | 打回后次数 >= `maxRejects` | `escalated` | 记录原因，询问决策者 |
-| 12 | `reported` | `cancel` | | `cancelled` | 记录撤销原因 |
-| 13 | `rejected` | `dispatch` | 自动重派，检查通过 | `running` | 派发轮次加一，带上打回原因 |
-| 14 | `rejected` | `dispatch` | 自动重派，检查不通过 | `failed` | 记录原因 |
-| 15 | `rejected` | `cancel` | | `cancelled` | 记录撤销原因 |
-| 16 | `escalated` | `escalation_agent_decision` | 决策为 `retry` | `running` | 派发轮次加一，重派 |
-| 17 | `escalated` | `escalation_agent_decision` | 决策为 `cancel` | `cancelled` | 记录决策 |
-| 18 | `escalated` | `escalation_agent_decision` | 决策为 `need_user_decide`，或未配置决策者，或决策失败 | `need_user_decide` | 保存决策者意见，通知原会话 |
-| 19 | `escalated` | `cancel` | | `cancelled` | 记录撤销原因 |
-| 20 | `need_user_decide` | `user_decision` | 决策为 `retry`，且附有用户原话 | `running` | 派发轮次加一，重派 |
-| 21 | `need_user_decide` | `user_decision` | 决策为 `accept`，且附有用户原话 | `done` | 记录决策 |
-| 22 | `need_user_decide` | `user_decision` | 决策为 `cancel`，且附有用户原话 | `cancelled` | 记录决策 |
-| 23 | `need_user_decide` | `cancel` | | `cancelled` | 记录撤销原因 |
-| 24 | `failed` | `dispatch` | 通过派发前检查 | `running` | 派发轮次加一 |
-| 25 | `failed` | `cancel` | | `cancelled` | 记录撤销原因 |
+| 2 | `created` | `dispatch` | 派发前检查通过 | `running` | 先落库再发送任务；派不出去见第 6、7 行 |
+| 3 | `created` | `cancel` | | `cancelled` | 记录撤销原因 |
+| 4 | `running` | `report` | 结果非空，且派发轮次匹配 | `reported` | 保存结果，通知原会话 |
+| 5 | `running` | `report_empty` | 结果为空 | `failed` | 记录“专家返回空结果” |
+| 6 | `running` | `dispatch_failed_async` | 明确未接单，或 A2A 远端终态 | `failed` | 停止轮询，通知总管 |
+| 7 | `running` | `cancel` | | `cancelled` | 停止轮询 |
+| 8 | `reported` | `accept` | | `done` | 记录验收说明 |
+| 9 | `reported` | `reject` | 打回后次数 < `maxRejects` | `rejected` | 记录原因，准备自动重派 |
+| 10 | `reported` | `reject` | 打回后次数 >= `maxRejects` | `escalated` | 记录原因，询问决策者 |
+| 11 | `reported` | `cancel` | | `cancelled` | 记录撤销原因 |
+| 12 | `rejected` | `dispatch` | 自动重派，检查通过 | `running` | 派发轮次加一，带上打回原因 |
+| 13 | `rejected` | `cancel` | | `cancelled` | 记录撤销原因 |
+| 14 | `escalated` | `escalation_agent_decision` | 决策为 `retry` | `running` | 派发轮次加一，重派 |
+| 15 | `escalated` | `escalation_agent_decision` | 决策为 `cancel` | `cancelled` | 记录决策 |
+| 16 | `escalated` | `escalation_agent_decision` | 决策为 `need_user_decide`，或未配置决策者，或决策失败 | `need_user_decide` | 保存决策者意见，通知原会话 |
+| 17 | `escalated` | `cancel` | | `cancelled` | 记录撤销原因 |
+| 18 | `need_user_decide` | `user_decision` | 决策为 `retry`，且附有用户原话 | `running` | 派发轮次加一，重派 |
+| 19 | `need_user_decide` | `user_decision` | 决策为 `accept`，且附有用户原话 | `done` | 记录决策 |
+| 20 | `need_user_decide` | `user_decision` | 决策为 `cancel`，且附有用户原话 | `cancelled` | 记录决策 |
+| 21 | `need_user_decide` | `cancel` | | `cancelled` | 记录撤销原因 |
+| 22 | `failed` | `dispatch` | 通过派发前检查 | `running` | 派发轮次加一 |
+| 23 | `failed` | `cancel` | | `cancelled` | 记录撤销原因 |
+
+说明：`dispatch` 无论成功失败，都先把状态落为 `running` 再发送（先落库再派发，防崩溃丢数据）；派不出去时从 `running` 标 `failed`，不直接从 `created`/`rejected` 跳 `failed`。
 
 ## 5. 不迁移的情况
 
@@ -121,6 +123,7 @@ stateDiagram-v2
 | 已取消后到达的结果 | `cancelled` | 丢弃，不迁移 |
 | 在 `escalated`、`need_user_decide` 直接派发或验收 | 同左 | 拒绝，必须先提交决策 |
 | 用户决策缺少原话 `userQuote` | `need_user_decide` | 拒绝，不迁移 |
+| `escalation_notify_failed` | `need_user_decide` | 通知发送失败，记录后待人工核查，不迁移 |
 | 超过 6 小时无结果 | `running` | 派发状态标为 `uncertain`，继续轮询，不迁移 |
 
 ## 6. 守卫
