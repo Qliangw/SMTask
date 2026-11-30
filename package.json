@@ -1,7 +1,6 @@
 {
-  "name": "openclaw-smtask",
+  "name": "@qliangw/smtask",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
   "description": "Configurable asynchronous task state machine for OpenClaw.",
   "license": "MIT",
@@ -16,6 +15,7 @@
   },
   "openclaw": {
     "extensions": ["./src/index.mjs"],
-    "compat": { "pluginApi": ">=2026.11.12" }
+    "compat": { "pluginApi": ">=2026.11.12" },
+    "build": { "openclawVersion": "2026.11.12" }
   }
 }
