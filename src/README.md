@@ -45,42 +45,41 @@
 stateDiagram-v2
     [*] --> created : create
 
-    created --> running : dispatch
-    created --> failed : dispatch / [派发前检查不通过]
+    created --> running : dispatch [检查通过] / 发送任务
+    created --> failed : dispatch [检查不通过]
     created --> cancelled : cancel
 
-    running --> reported : report
+    running --> reported : report [结果非空且轮次匹配] / 保存结果
     running --> failed : report_empty
-    running --> failed : dispatch_failed_async
+    running --> failed : dispatch_failed_async [明确未接单]
     running --> cancelled : cancel
 
-    reported --> done : accept
-    reported --> rejected : reject / [次数 < maxRejects]
-    reported --> escalated : reject / [次数 >= maxRejects]
+    reported --> done : accept / 记录验收说明
+    reported --> rejected : reject [次数 < maxRejects]
+    reported --> escalated : reject [次数 >= maxRejects] / 询问决策者
     reported --> cancelled : cancel
 
-    rejected --> running : dispatch / 自动重派
-    rejected --> failed : dispatch / [明确未接单]
+    rejected --> running : redispatch [检查通过] / 自动重派
+    rejected --> failed : redispatch [检查不通过]
     rejected --> cancelled : cancel
 
-    escalated --> running : escalation_agent_decision(retry)
+    escalated --> running : escalation_agent_decision(retry) / 重派
     escalated --> cancelled : escalation_agent_decision(cancel)
-    escalated --> need_user_decide : escalation_agent_decision(need_user_decide)
+    escalated --> need_user_decide : escalation_agent_decision(need_user_decide) [或未配置决策者或决策失败] / 通知原会话
     escalated --> cancelled : cancel
 
-    need_user_decide --> running : user_decision(retry)
-    need_user_decide --> done : user_decision(accept)
-    need_user_decide --> cancelled : user_decision(cancel)
+    need_user_decide --> running : user_decision(retry) [附用户原话] / 重派
+    need_user_decide --> done : user_decision(accept) [附用户原话]
+    need_user_decide --> cancelled : user_decision(cancel) [附用户原话]
     need_user_decide --> cancelled : cancel
 
-    failed --> running : dispatch
+    failed --> running : dispatch [检查通过] / 重派
     failed --> cancelled : cancel
+
+    running --> running : dispatch_uncertain / 标记派发状态，等待人工核查
 
     done --> [*]
     cancelled --> [*]
-
-    running : running 派发状态 uncertain 时
-    running : 不迁移，等待人工核查
 ```
 
 ## 4. 迁移表
