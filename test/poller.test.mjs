@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createPoller } from './poller.mjs';
+import { createPoller } from '../src/poller.mjs';
 
 // 控制定时器，确定性验证完成回调失败重试和取消竞态。
 const oldSet = globalThis.setTimeout, oldClear = globalThis.clearTimeout;

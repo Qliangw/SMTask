@@ -7,14 +7,15 @@
   "license": "MIT",
   "engines": { "node": ">=24" },
   "scripts": {
-    "test": "node --test integration.test.mjs selftest.mjs reliability-test.mjs poller-test.mjs pmtool-test.mjs",
-    "test:core": "node selftest.mjs",
-    "test:reliability": "node reliability-test.mjs",
-    "test:poller": "node poller-test.mjs",
-    "test:openproject": "node pmtool-test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:core": "node --test test/machine.test.mjs",
+    "test:reliability": "node --test test/reliability.test.mjs",
+    "test:poller": "node --test test/poller.test.mjs",
+    "test:openproject": "node --test test/pmtool.test.mjs",
+    "test:integration": "node --test test/integration.test.mjs"
   },
   "openclaw": {
-    "extensions": ["./index.mjs"],
+    "extensions": ["./src/index.mjs"],
     "compat": { "pluginApi": ">=2026.11.12" }
   }
 }

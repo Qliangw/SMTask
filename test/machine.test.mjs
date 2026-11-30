@@ -1,9 +1,5 @@
-// selftest.mjs — 状态机完整流程测试（异步版）。
-// 用假 store + 假 dispatchAsync + 假 poller，不调模型，验证每一步状态转换。
-// 跑法：node selftest.mjs
-
-import { createMachine, canTransition, TRANSITIONS, memoryStore } from "./machine.mjs";
-import { internals as pollerInternals } from "./poller.mjs";
+import { createMachine, canTransition, TRANSITIONS, memoryStore } from "../src/machine.mjs";
+import { internals as pollerInternals } from "../src/poller.mjs";
 
 let pass = 0;
 let fail = 0;

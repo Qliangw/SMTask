@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createSync, validatePmtoolOptions, titleOf, resultDescription } from "./pmtool.mjs";
+import { createSync, validatePmtoolOptions, titleOf, resultDescription } from "../src/pmtool.mjs";
 
 const statusMap = Object.fromEntries(["created", "running", "reported", "rejected", "escalated", "need_user_decide", "done", "failed", "cancelled"].map((state, i) => [state, 101 + i]));
 const options = { enabled: true, baseUrl: "https://projects.example.test/team/", projectId: 17, typeId: 3, statusMap, mcpServer: "workboard" };

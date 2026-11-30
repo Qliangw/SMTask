@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { createMachine, memoryStore } from "./machine.mjs";
-import { createA2aDispatch, A2aDispatchError } from "./a2a-dispatch.mjs";
-import { createPoller, internals } from "./poller.mjs";
+import { createMachine, memoryStore } from "../src/machine.mjs";
+import { createA2aDispatch, A2aDispatchError } from "../src/a2a-dispatch.mjs";
+import { createPoller, internals } from "../src/poller.mjs";
 
 let checks = 0;
 const test = async (name, fn) => { await fn(); checks++; console.log(`PASS ${name}`); };

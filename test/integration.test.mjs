@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import plugin from "./index.mjs";
-import { readOptions, agentLabel } from "./config.mjs";
+import plugin from "../src/index.mjs";
+import { readOptions, agentLabel } from "../src/config.mjs";
 import { readFileSync } from "node:fs";
 
 function harness(pluginConfig = {}) {
@@ -84,8 +84,11 @@ test("identity, tool names and storage do not collide with existing plugin", asy
   const h = harness();
   try {
     assert.equal(plugin.id, "smtask");
-    const manifest = JSON.parse(readFileSync(new URL("./openclaw.plugin.json", import.meta.url)));
+    const manifest = JSON.parse(readFileSync(new URL("../openclaw.plugin.json", import.meta.url)));
     assert.deepEqual([...h.tools.keys()].sort(), [...manifest.contracts.tools].sort());
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
+    assert.equal(pkg.openclaw.extensions[0], "./src/index.mjs");
+    assert.match(readFileSync(new URL(`../${pkg.openclaw.extensions[0]}`, import.meta.url), "utf8"), /id: "smtask"/);
     assert.ok([...h.tools.keys()].every((name) => name.startsWith("smtask_")));
     const created = await h.call("smtask_create", { goal: "A task", criteria: "Evidence", assignee: "worker" });
     assert.equal(h.namespace, "smtask");

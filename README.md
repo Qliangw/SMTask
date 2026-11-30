@@ -12,6 +12,24 @@ OpenClaw 单网关内的异步任务状态机。模型负责提出动作和验�
 - 原有拦截插件不会自动识别新工具名。SMTask 不阻止模型使用其他派活工具，也不包含 shell 策略。若需强制禁止绕过，应独立评估配套策略，不能认为装此插件即获得此能力。
 - agent ID 与显示名从 OpenClaw 配置读取，不要求固定人物或固定六个专家。
 
+## 目录结构
+
+```text
+SMTask/
+├── src/                    # 插件源码
+│   ├── index.mjs           # OpenClaw 工具注册、通知与巡检
+│   ├── machine.mjs         # 状态转换与派发轮次
+│   ├── a2a-dispatch.mjs    # A2A 传输
+│   ├── poller.mjs          # 后台轮询
+│   ├── config.mjs          # 配置校验与显示名
+│   └── pmtool.mjs          # 可选 OpenProject 同步
+├── test/                   # 离线回归测试，统一 *.test.mjs 命名
+├── openclaw.plugin.json    # 插件声明与配置 Schema
+├── package.json            # 插件入口与测试命令
+├── README.md
+└── LICENSE
+```
+
 ## 工具与流程
 
 | 工具 | 作用 |
@@ -140,11 +158,11 @@ npm --prefix /path/to/smtask test
 亦可分别运行：
 
 ```bash
-node /path/to/smtask/selftest.mjs
-node /path/to/smtask/reliability-test.mjs
-node /path/to/smtask/poller-test.mjs
-node /path/to/smtask/pmtool-test.mjs
-node --test /path/to/smtask/integration.test.mjs
+npm --prefix /path/to/smtask run test:core
+npm --prefix /path/to/smtask run test:reliability
+npm --prefix /path/to/smtask run test:poller
+npm --prefix /path/to/smtask run test:openproject
+npm --prefix /path/to/smtask run test:integration
 ```
 
 测试覆盖不同agent命名与映射、缺省升级、异步接单/收口、轮次与取消竞态、用户原话、通知原会话、独立工具与存储、默认不外发、同步失败/409/422。测试配置使用假凭据、假fetch和内存store，不读取本机凭据。
