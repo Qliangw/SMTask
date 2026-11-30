@@ -1,0 +1,62 @@
+{
+  "id": "smtask",
+  "name": "SMTask",
+  "version": "0.1.0",
+  "description": "异步任务状态机：派发、验收、打回、升级与原会话回报。",
+  "activation": { "onStartup": true },
+  "contracts": {
+    "tools": ["smtask_create", "smtask_dispatch", "smtask_accept", "smtask_reject", "smtask_cancel", "smtask_user_decision", "smtask_status"]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "enabled": { "type": "boolean", "default": true },
+      "maxRejects": { "type": "integer", "minimum": 1, "maximum": 5, "default": 2 },
+      "dispatchTimeoutMs": { "type": "integer", "minimum": 10000, "maximum": 2147483647, "default": 600000 },
+      "defaultOwner": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+      "escalationAgent": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+      "a2a": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "peerMap": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1 }, "default": {} }
+        }
+      },
+      "fallback": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "enabled": { "type": "boolean", "default": false },
+          "channel": { "type": "string", "minLength": 1 },
+          "accountId": { "type": "string", "minLength": 1 },
+          "to": { "type": "string", "minLength": 1 }
+        }
+      },
+      "pmtool": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "enabled": { "type": "boolean", "default": false },
+          "baseUrl": { "type": "string", "minLength": 1 },
+          "projectId": { "type": "integer", "minimum": 1 },
+          "typeId": { "type": "integer", "minimum": 1 },
+          "authEnv": { "type": "string", "minLength": 1 },
+          "mcpServer": { "type": "string", "minLength": 1 },
+          "statusMap": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "created": { "type": "integer", "minimum": 1 },
+              "running": { "type": "integer", "minimum": 1 },
+              "reported": { "type": "integer", "minimum": 1 },
+              "rejected": { "type": "integer", "minimum": 1 },
+              "escalated": { "type": "integer", "minimum": 1 },
+              "need_user_decide": { "type": "integer", "minimum": 1 },
+              "done": { "type": "integer", "minimum": 1 },
+              "failed": { "type": "integer", "minimum": 1 },
+              "cancelled": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["created", "running", "reported", "rejected", "escalated", "need_user_decide", "done", "failed", "cancelled"]
+          }
+        }
+      }
+    }
+  }
+}
