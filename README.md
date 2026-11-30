@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/smtask.svg" width="140" alt="SMTask logo"></p>
+
 # SMTask
 
 OpenClaw 的异步任务管理插件。开发版，尚未完成真实渠道验收。
