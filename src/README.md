@@ -1,237 +1,155 @@
-# 状态机流程
+# 状态机
 
-任务的状态转换全部由 `machine.mjs` 判定，模型只能调用工具触发动作。本文按代码描述实际行为。
+任务的状态迁移全部由 `machine.mjs` 判定。模型只能触发事件，不能直接改状态。
 
-## 一、角色与文件
+## 1. 状态
 
-| 角色 | 说明 |
-|---|---|
-| 总管 | 建单、派发、验收、向发起人汇报；结果回到建单时的原会话 |
-| 承办人 | 接单干活，直接回复结果 |
-| 决策者 | 打回超限后给出决定；可选，未配置时直接交用户 |
-| 用户 | 任务无法决策时做最终决定 |
-
-| 文件 | 职责 |
-|---|---|
-| `machine.mjs` | 状态转换、打回计数、升级判定、派发轮次 |
-| `index.mjs` | 注册工具、通知原会话、每 60 秒巡检 |
-| `a2a-dispatch.mjs` | 通过 A2A 发送任务、查询任务 |
-| `poller.mjs` | 后台轮询，收口结果 |
-| `config.mjs` | 配置校验、读取 agent 显示名 |
-
-## 二、状态总览
-
-主干只有一条线：
-
-```
-created ──派发──▶ running ──交活──▶ reported ──验收通过──▶ done
-```
-
-在 `reported` 处验收不通过，走分支：
-
-```
-                   打回次数未超限
-                 ┌────────────────┐
-                 ▼                │
-              rejected ──自动重派──┤
-                                running（回到主干，重新等交活）
-
-                   打回次数达到上限
-                 ┌────────────────┐
-                 ▼                │
-             escalated ──决策者──▶ retry ──▶ running
-                                └▶ cancel ──▶ cancelled
-                                └▶ 无法决策 ──▶ need_user_decide
-                                                   ├─ retry ──▶ running
-                                                   ├─ accept ──▶ done
-                                                   └─ cancel ──▶ cancelled
-```
-
-异常出口：
-
-```
-派发明确失败 ──▶ failed ──重新派发──▶ running
-任何未结束状态 ──smtask_cancel──▶ cancelled
-```
-
-两个终态：`done`、`cancelled`。其余状态都可以被取消。
-
-完整的 21 条转换见[第八节](#八转换表)；每一步的细节见下面各节。
-
-## 三、各状态含义
-
-| 状态 | 含义 |
-|---|---|
-| `created` | 已建单，尚未派出 |
-| `running` | 已派发或正在执行；是否接单看派发状态 |
-| `reported` | 承办人已交活，等待总管验收 |
-| `rejected` | 验收不通过，已打回；随即自动重派 |
-| `escalated` | 打回超限，正在等决策者给意见 |
-| `need_user_decide` | 需要用户决定下一步 |
-| `failed` | 明确没有派出去，可重新派发 |
-| `done` | 验收通过，任务完成 |
-| `cancelled` | 已撤销，历史保留 |
-
-## 四、主流程：一次正常的任务
-
-```
-用户在会话中下达任务
-        │
-        ▼
-总管 smtask_create  ──▶  created
-   填目标、承办人、验收标准
-   同时记下「当前会话」，供结果回报
-        │
-        ▼
-总管 smtask_dispatch ──▶ running（派发状态 sending）
-        │
-        │  A2A 发送，要求「接单即返回」
-        ▼
-   ┌────────────┐
-   │ 承办人接单  │
-   └────────────┘
-        │
-        ├── 明确未接单 ──────▶ failed ──▶ 通知总管「派活失败」
-        │
-        ├── 结果不确定 ──────▶ 仍是 running，派发状态标 uncertain
-        │                     不自动重派，等人工核查
-        │
-        └── 已接单 ──▶ 派发状态 accepted，总管立即回执用户
-                             │
-                             │  后台开始轮询
-                             ▼
-                       承办人干活（可能很久）
-                             │
-                ┌────────────┼─────────────┐
-                │ 交活       │ 失败         │ 超过 6 小时无结果
-                ▼            ▼             ▼
-            reported      failed      running + uncertain
-                │
-                │  结果落库后，向原会话投递「已交活」事件
-                ▼
-        总管被唤起 ──▶ smtask_status 读取完整结果
-                             │
-                  ┌──────────┴──────────┐
-            验收通过                验收不通过
-          smtask_accept         smtask_reject
-                  │                     │
-                  ▼                     ▼
-                done              见下方「打回与升级」
-```
-
-**回执时机**：总管在确认接单后就可以回复用户，不必等承办人完成。
-
-**回报时机**：承办人完成后，由插件通知总管所在的原会话；总管验收通过后才向用户汇报。
-
-## 五、打回与升级
-
-`maxRejects` 默认 2。计数在每次打回时加一，然后与上限比较。
-
-```
-reported ──smtask_reject──▶ 打回次数 +1
-                                │
-                ┌───────────────┴───────────────┐
-             未超限                         达到上限
-                │                               │
-                ▼                               ▼
-           rejected                       escalated
-        记录原因，随即重派              询问决策者
-                │
-                ▼
-           running
-     带上打回原因重做，回到「等待交活」
-```
-
-达到上限后，由决策者给出决定：
-
-```
-escalated ──决策者──▶ retry ──▶ running（可换承办人）
-                 ├─▶ cancel ──▶ cancelled
-                 └─▶ 无法决策 ──▶ need_user_decide
-
-未配置决策者、决策者调用失败或返回格式不合法，同样进入 need_user_decide。
-```
-
-要点：
-
-- `rejected` 不会停留，同一次操作内就重派为 `running`。
-- 重派会带上打回原因和上一次的交活内容。
-- 决策者只能重试或取消；要改验收标准、或无法判断时，必须交用户。
-- 决策者重试时可以换承办人，但不能改验收标准。
-- 进入 `escalated` 或 `need_user_decide` 后，不能直接派发或验收，必须先提交决定。
-
-## 六、用户决策
-
-```
-need_user_decide
-        │
-        │  总管把决策者意见和任务情况转达给用户，等用户回复
-        ▼
-总管 smtask_user_decision
-   必须附上用户原话 userQuote，没有原话会被拒绝
-        │
-   ┌────┼─────────────┬──────────────┐
- retry  │          cancel│         accept│
-   └────┴─────────────┴──────────────┘
-        │              │              │
-        ▼              ▼              ▼
-    running       cancelled        done
-  可换承办人；
-  用户明确同意时可改验收标准
-```
-
-`userQuote` 只是审计依据，不等于身份认证。
-
-## 七、取消与失败
-
-**取消** `smtask_cancel`：除 `done`、`cancelled` 外的任何状态都可取消，进入 `cancelled`。
-
-- 软取消只改本地状态并停止轮询，不保证中止远端承办人。
-- 取消后到达的迟到结果会被丢弃，不会让任务复活。
-
-**失败** `failed`：只在明确没有派出去时进入，例如派发前检查不通过、承办人明确拒绝。可以通过 `smtask_dispatch` 重新派发。
-
-**结果不确定**：网络超时、响应异常等无法确认是否已接单的情况，任务保持 `running`，派发状态标为 `uncertain`，不会自动重派，等待人工核查。
-
-## 八、转换表
-
-行是当前状态，列是可以到达的状态。
-
-| 当前状态 | 可到 | 触发动作 |
+| 状态 | 含义 | 类型 |
 |---|---|---|
-| `created` | `running` | 派发 |
-| | `failed` | 明确派发失败 |
-| | `cancelled` | 取消 |
-| `running` | `reported` | 承办人交活 |
-| | `failed` | 明确失败或交活为空 |
-| | `cancelled` | 取消 |
-| `reported` | `done` | 验收通过 |
-| | `rejected` | 打回，随即自动重派 |
-| | `escalated` | 打回达到上限 |
-| | `cancelled` | 取消 |
-| `rejected` | `running` | 自动重派 |
-| | `failed` | 重派明确失败 |
-| | `cancelled` | 取消 |
-| `escalated` | `running` | 决策者决定重试 |
-| | `need_user_decide` | 决策者无法决定或未配置 |
-| | `cancelled` | 决策者决定取消，或用户撤销 |
-| `need_user_decide` | `running` | 用户决定重试 |
-| | `done` | 用户决定接受 |
-| | `cancelled` | 用户决定取消，或撤销 |
-| `failed` | `running` | 重新派发 |
-| | `cancelled` | 取消 |
-| `done` | 无 | 终态 |
-| `cancelled` | 无 | 终态 |
+| `[*]` | 初始，尚无任务 | 起点 |
+| `created` | 已建单，未派发 | |
+| `running` | 已派发或执行中 | |
+| `reported` | 已交活，待验收 | |
+| `rejected` | 已打回，待重派 | 瞬时 |
+| `escalated` | 打回超限，等待决策 | |
+| `need_user_decide` | 等待用户决定 | |
+| `failed` | 派发明确失败 | |
+| `done` | 验收通过 | 终态 |
+| `cancelled` | 已撤销 | 终态 |
 
-## 九、后台保障
+## 2. 事件
 
-- **轮询间隔**：首次约 3 秒，前 2 分钟每 10 秒，2 到 10 分钟每 30 秒，之后每 2 分钟。
-- **巡检**：每 60 秒检查一次，重新挂接漏掉跟踪的运行中任务，标记缺少通知记录的任务。
-- **通知记录单独保存**：承办人交活、总管被唤起、渠道确认送达是三件不同的事，分别记录。
-- **台账同步失败不影响任务**：状态机是权威，同步结果单独记录，失败不回滚任务状态。
+| 事件 | 触发者 | 说明 |
+|---|---|---|
+| `create` | 总管 | 建单 |
+| `dispatch` | 系统 | 准备派发（首派、重试共用） |
+| `redispatch` | 系统 | 打回后自动重派 |
+| `dispatched_async` / `redispatched_async` | 系统 | 派出且已接单 |
+| `report` | 承办人 | 交活 |
+| `report_empty` | 承办人 | 交活内容为空 |
+| `dispatch_failed_async` | 系统 | 派发后明确的远端终态，或轮询判失败 |
+| `dispatch_uncertain` | 系统 | 无法确认是否已接单，**不迁移** |
+| `accept` | 总管 | 验收通过 |
+| `reject` | 总管 | 验收不通过 |
+| `escalate` | 系统 | 打回次数达到上限 |
+| `escalation_advice` | 系统 | 决策者返回了意见文本 |
+| `escalation_failed` | 系统 | 决策者调用失败或返回格式不合法 |
+| `escalation_agent_decision` | 决策者 | 给出重试、取消或转用户 |
+| `user_decision` | 用户 | 给出重试、接受或取消，必须附用户原话 |
+| `cancel` | 总管或决策者 | 撤销任务 |
+| `recovery_unresolved` | 系统 | 重启后找到无法恢复跟踪的任务，**不迁移** |
 
-## 十、相关文件
+## 3. 状态图
 
-- 配置项与工具列表：根目录 `README.md`
-- 配置结构定义：根目录 `openclaw.plugin.json`
-- 各转换的回归测试：`test/machine.test.mjs`、`test/reliability.test.mjs`
+```mermaid
+stateDiagram-v2
+    [*] --> created : create
+
+    created --> running : dispatch
+    created --> failed : dispatch / [派发前检查不通过]
+    created --> cancelled : cancel
+
+    running --> reported : report
+    running --> failed : report_empty
+    running --> failed : dispatch_failed_async
+    running --> cancelled : cancel
+
+    reported --> done : accept
+    reported --> rejected : reject / [次数 < maxRejects]
+    reported --> escalated : reject / [次数 >= maxRejects]
+    reported --> cancelled : cancel
+
+    rejected --> running : dispatch / 自动重派
+    rejected --> failed : dispatch / [明确未接单]
+    rejected --> cancelled : cancel
+
+    escalated --> running : escalation_agent_decision(retry)
+    escalated --> cancelled : escalation_agent_decision(cancel)
+    escalated --> need_user_decide : escalation_agent_decision(need_user_decide)
+    escalated --> cancelled : cancel
+
+    need_user_decide --> running : user_decision(retry)
+    need_user_decide --> done : user_decision(accept)
+    need_user_decide --> cancelled : user_decision(cancel)
+    need_user_decide --> cancelled : cancel
+
+    failed --> running : dispatch
+    failed --> cancelled : cancel
+
+    done --> [*]
+    cancelled --> [*]
+
+    running : running 派发状态 uncertain 时
+    running : 不迁移，等待人工核查
+```
+
+## 4. 迁移表
+
+| # | 起点 | 事件 | 条件 | 终点 | 动作 |
+|---|---|---|---|---|---|
+| 1 | `[*]` | `create` | | `created` | 保存目标、承办人、验收标准、原会话 |
+| 2 | `created` | `dispatch` | 通过派发前检查 | `running` | 记录派发轮次，发送任务 |
+| 3 | `created` | `dispatch` | 派发前检查不通过 | `failed` | 记录原因 |
+| 4 | `created` | `cancel` | | `cancelled` | 记录撤销原因 |
+| 5 | `running` | `report` | 结果非空，且派发轮次匹配 | `reported` | 保存结果，通知原会话 |
+| 6 | `running` | `report_empty` | 结果为空 | `failed` | 记录“专家返回空结果” |
+| 7 | `running` | `dispatch_failed_async` | 承办人明确拒绝 | `failed` | 停止轮询，通知总管 |
+| 8 | `running` | `cancel` | | `cancelled` | 停止轮询 |
+| 9 | `reported` | `accept` | | `done` | 记录验收说明 |
+| 10 | `reported` | `reject` | 打回后次数 < `maxRejects` | `rejected` | 记录原因，准备自动重派 |
+| 11 | `reported` | `reject` | 打回后次数 >= `maxRejects` | `escalated` | 记录原因，询问决策者 |
+| 12 | `reported` | `cancel` | | `cancelled` | 记录撤销原因 |
+| 13 | `rejected` | `dispatch` | 自动重派，检查通过 | `running` | 派发轮次加一，带上打回原因 |
+| 14 | `rejected` | `dispatch` | 自动重派，检查不通过 | `failed` | 记录原因 |
+| 15 | `rejected` | `cancel` | | `cancelled` | 记录撤销原因 |
+| 16 | `escalated` | `escalation_agent_decision` | 决策为 `retry` | `running` | 派发轮次加一，重派 |
+| 17 | `escalated` | `escalation_agent_decision` | 决策为 `cancel` | `cancelled` | 记录决策 |
+| 18 | `escalated` | `escalation_agent_decision` | 决策为 `need_user_decide`，或未配置决策者，或决策失败 | `need_user_decide` | 保存决策者意见，通知原会话 |
+| 19 | `escalated` | `cancel` | | `cancelled` | 记录撤销原因 |
+| 20 | `need_user_decide` | `user_decision` | 决策为 `retry`，且附有用户原话 | `running` | 派发轮次加一，重派 |
+| 21 | `need_user_decide` | `user_decision` | 决策为 `accept`，且附有用户原话 | `done` | 记录决策 |
+| 22 | `need_user_decide` | `user_decision` | 决策为 `cancel`，且附有用户原话 | `cancelled` | 记录决策 |
+| 23 | `need_user_decide` | `cancel` | | `cancelled` | 记录撤销原因 |
+| 24 | `failed` | `dispatch` | 通过派发前检查 | `running` | 派发轮次加一 |
+| 25 | `failed` | `cancel` | | `cancelled` | 记录撤销原因 |
+
+## 5. 不迁移的情况
+
+| 情况 | 当前状态 | 处理 |
+|---|---|---|
+| `dispatch_uncertain` | `running` | 只把派发状态标为 `uncertain`，不迁移，不自动重派 |
+| 派发轮次或任务标识不匹配的迟到回调 | 任意 | 丢弃，不迁移 |
+| 已取消后到达的结果 | `cancelled` | 丢弃，不迁移 |
+| 在 `escalated`、`need_user_decide` 直接派发或验收 | 同左 | 拒绝，必须先提交决策 |
+| 用户决策缺少原话 `userQuote` | `need_user_decide` | 拒绝，不迁移 |
+| 超过 6 小时无结果 | `running` | 派发状态标为 `uncertain`，继续轮询，不迁移 |
+
+## 6. 守卫
+
+| 守卫 | 位置 | 规则 |
+|---|---|---|
+| 状态前置检查 | 每个入口 | 当前状态不在允许范围时抛错，不迁移 |
+| 轮次匹配 | `matches` | 回调携带的派发轮次、消息标识、任务标识必须与当前记录一致 |
+| 打回上限 | `reject` | 打回次数加一后与 `maxRejects` 比较，默认 2 |
+| 决策校验 | `validateDecision` | 动作必须是枚举值，理由不能为空，不能带未知字段 |
+| 用户原话 | `resolveUserDecision` | 用户决策必须附 `userQuote` |
+| 决策者权限 | `validateDecision` | 决策者不能提供 `criteria`，只有用户可以 |
+
+## 7. 同一任务内的串行化
+
+同一个任务的读改写按顺序执行。以下操作在锁内完成，远端调用在锁外进行：
+
+- 状态变更与落库
+- 派发前的轮次记录
+- 决策的写入
+- 台账同步结果的写入
+
+## 8. 对应代码
+
+| 内容 | 位置 |
+|---|---|
+| 允许的迁移 | `machine.mjs` 的 `TRANSITIONS` |
+| 迁移入口 | `create`、`dispatch`、`completeReport`、`failDispatch`、`accept`、`reject`、`decide`、`cancel` |
+| 回调匹配 | `matches` |
+| 决策校验 | `validateDecision` |
+| 回归测试 | `../test/machine.test.mjs`、`../test/reliability.test.mjs` |
