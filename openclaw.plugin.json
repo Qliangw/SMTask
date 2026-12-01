@@ -1,7 +1,7 @@
 {
   "id": "smtask",
   "name": "SMTask",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "异步任务状态机：派发、验收、打回、升级与原会话回报。",
   "categories": ["agent-orchestration"],
   "activation": { "onStartup": true },
@@ -17,6 +17,12 @@
       "dispatchTimeoutMs": { "type": "integer", "minimum": 10000, "maximum": 2147483647, "default": 600000 },
       "defaultOwner": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
       "escalationAgent": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+      "escalation": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "autoAct": { "type": "boolean", "default": false }
+        }
+      },
       "a2a": {
         "type": "object", "additionalProperties": false,
         "properties": {

@@ -100,6 +100,37 @@ test("identity, tool names and storage do not collide with existing plugin", asy
   } finally { await h.close(); }
 });
 
+test("cross-session task access is rejected and listings are scoped", async () => {
+  const h = harness({ a2a: { peerMap: { worker: "worker-peer" } } });
+  try {
+    // coordinator 会话建单
+    const created = await h.call("smtask_create", { goal: "A task", criteria: "Evidence", assignee: "worker" });
+    const id = created.details.id;
+    const outsiders = [
+      { agentId: "monitor", sessionKey: "agent:monitor:other" },
+      { agentId: "coordinator", sessionKey: "agent:coordinator:other" },
+      { agentId: "coordinator", sessionKey: undefined },
+      { agentId: undefined, sessionKey: "agent:coordinator:test" },
+    ];
+    for (const outsider of outsiders) {
+      for (const [name, params] of [
+        ["smtask_dispatch", { id }], ["smtask_accept", { id }],
+        ["smtask_cancel", { id, reason: "outsider" }], ["smtask_reject", { id, reason: "outsider" }],
+        ["smtask_user_decision", { id, action: "cancel", reason: "outsider", userQuote: "假原话" }],
+        ["smtask_status", { id }],
+      ]) {
+        const r = await h.call(name, params, outsider);
+        assert.match(r.content[0].text, /无权访问/, `${name} 应被拒绝`);
+      }
+      const list = await h.call("smtask_status", {}, outsider);
+      assert.match(list.content[0].text, /没有任务/);
+    }
+    const ok = await h.call("smtask_status", { id });
+    assert.match(ok.content[0].text, /A task/);
+    assert.equal(ok.details.origin, undefined);
+  } finally { await h.close(); }
+});
+
 test("async dispatch and result event use the captured original session", async () => {
   const h = harness({ a2a: { peerMap: { worker: "worker-peer" } } });
   const previousFetch = globalThis.fetch;

@@ -215,6 +215,7 @@ export default {
             audit,
             maxRejects: cfgOf().maxRejects,
             escalationAgent: cfgOf().escalationAgent,
+            escalationAutoAct: cfgOf().escalationAutoAct,
             taskPrefix: "sm",
           });
 
@@ -336,6 +337,13 @@ export default {
       return;
     }
 
+    const canAccessTask = (row, context) =>
+      Boolean(row?.origin?.sessionKey && row?.origin?.agentId &&
+        context?.sessionKey === row.origin.sessionKey && context?.agentId === row.origin.agentId);
+    const authorize = (row, context) => {
+      if (!canAccessTask(row, context)) throw new Error("任务不存在或当前会话无权访问");
+    };
+
     api.registerTool((toolContext) => ({
       name: "smtask_create",
       label: "建任务",
@@ -405,7 +413,7 @@ export default {
       },
     }), { name: "smtask_create" });
 
-    api.registerTool({
+    api.registerTool((toolContext) => ({
       name: "smtask_dispatch",
       label: "派活",
       description:
@@ -422,6 +430,7 @@ export default {
         return guard(async (m) => {
           const existing = await m.load(String(params?.id ?? ""));
           if (!existing) return { content: [{ type: "text", text: "任务不存在" }] };
+          authorize(existing, toolContext);
           if (!existing.origin?.sessionKey || !replyTargets.has(existing.id)) {
             return { content: [{ type: "text", text: `任务 ${existing.id} 缺少原会话回调授权，未派出；请在原会话重新建单。` }] };
           }
@@ -476,9 +485,9 @@ export default {
           };
         });
       },
-    });
+    }), { name: "smtask_dispatch" });
 
-    api.registerTool({
+    api.registerTool((toolContext) => ({
       name: "smtask_accept",
       label: "验收通过",
       description: "验收通过，任务结束。只有待验收（reported）状态才能验收。",
@@ -492,6 +501,9 @@ export default {
       },
       async execute(_id, params) {
         return guard(async (m) => {
+          const existing = await m.load(String(params?.id ?? ""));
+          if (!existing) throw new Error("任务不存在");
+          authorize(existing, toolContext);
           const row = await m.accept(String(params?.id ?? ""), String(params?.note ?? ""));
           info(`验收通过 ${row.id}`);
           return {
@@ -500,9 +512,9 @@ export default {
           };
         });
       },
-    });
+    }), { name: "smtask_accept" });
 
-    api.registerTool({
+    api.registerTool((toolContext) => ({
       name: "smtask_reject",
       label: "打回",
       description:
@@ -517,6 +529,9 @@ export default {
       },
       async execute(_id, params) {
         return guard(async (m, cfg) => {
+          const existing = await m.load(String(params?.id ?? ""));
+          if (!existing) throw new Error("任务不存在");
+          authorize(existing, toolContext);
           const { row, escalated, advice, text, error, decision, uncertain, reason } = await m.reject(
             String(params?.id ?? ""),
             String(params?.reason ?? ""),
@@ -553,7 +568,7 @@ export default {
           };
         });
       },
-    });
+    }), { name: "smtask_reject" });
 
     api.registerTool((toolContext) => ({
       name: "smtask_user_decision",
@@ -576,6 +591,7 @@ export default {
         return guard(async (m) => {
           const row = await m.load(String(params?.id ?? ""));
           if (!row) throw new Error("任务不存在");
+          authorize(row, toolContext);
           const quote = String(params?.userQuote ?? "").trim();
           if (!quote) throw new Error("没有用户原话，不能提交用户决策。先把决策者的意见转达给用户，等用户回复后再来。");
           // 不按长度卡：用户回一个「好」「行」也是有效的原话。防线是「必须附原话」，不是「原话要够长」。
@@ -594,7 +610,7 @@ export default {
       },
     }), { name: "smtask_user_decision" });
 
-    api.registerTool({
+    api.registerTool((toolContext) => ({
       name: "smtask_cancel",
       label: "撤销任务",
       description:
@@ -609,6 +625,9 @@ export default {
       },
       async execute(_id, params) {
         return guard(async (m) => {
+          const existing = await m.load(String(params?.id ?? ""));
+          if (!existing) throw new Error("任务不存在");
+          authorize(existing, toolContext);
           const row = await m.cancel(String(params?.id ?? ""), String(params?.reason ?? ""));
           info(`任务 ${row.id} 已撤销：${row.cancelReason}`);
           return {
@@ -622,12 +641,12 @@ export default {
           };
         });
       },
-    });
+    }), { name: "smtask_cancel" });
 
-    api.registerTool({
+    api.registerTool((toolContext) => ({
       name: "smtask_status",
       label: "查任务",
-      description: "查任务详情或列全部任务。用户问进度、问在办什么时用这个。",
+      description: "查询当前原会话的任务详情或列表。",
       parameters: {
         type: "object",
         properties: {
@@ -641,11 +660,13 @@ export default {
           if (id) {
             const row = await m.load(id);
             if (!row) return { content: [{ type: "text", text: `找不到任务 ${id}` }] };
+            authorize(row, toolContext);
             const notification = await m.notificationStatus(id);
             const status = notification ? `\n回报状态：${notification.status}${notification.error ? `（${notification.error}）` : ""}` : "";
-            return { content: [{ type: "text", text: fmt(row) + status }], details: { ...row, notification } };
+            // details 只回白名单字段，不回完整存储行（含 origin 会话键等内部信息）
+            return { content: [{ type: "text", text: fmt(row) + status }], details: { id: row.id, state: row.state, assignee: row.assignee, attempts: row.attempts, syncStatus: row.syncStatus ?? null, notification: notification ? { status: notification.status } : null } };
           }
-          let rows = await m.list();
+          let rows = (await m.list()).filter((row) => canAccessTask(row, toolContext));
           const st = String(params?.state ?? "").trim();
           if (st) rows = rows.filter((r) => r.state === st);
           if (!rows.length) {
@@ -653,7 +674,7 @@ export default {
           }
           const lines = rows.map(
             (r) =>
-              `- ${r.id}｜${STATE_LABEL[r.state] ?? r.state}｜${r.assignee}｜打回 ${r.attempts} 次｜${String(r.goal).slice(0, 40)}`,
+              `- ${r.id}｜${STATE_LABEL[r.state] ?? r.state}｜${assigneeText(r)}｜打回 ${r.attempts} 次｜${String(r.goal).slice(0, 40)}`,
           );
           return {
             content: [{ type: "text", text: `共 ${rows.length} 个任务：\n${lines.join("\n")}` }],
@@ -661,7 +682,7 @@ export default {
           };
         });
       },
-    });
+    }), { name: "smtask_status" });
 
     const instanceStartedAt = Date.now();
     let inspectionTimer;

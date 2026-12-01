@@ -255,46 +255,96 @@ await test("two rejections reach user decision; no dispatch or accept can bypass
   assert.equal(f.sends(), 2);
 });
 
-await test("strategist retry changes assignee not criteria and uses a fresh WAL", async () => {
+await test("escalation autoAct restores full-auto retry and cancel from the advisor", async () => {
+  // autoAct=true：决策者 retry 直接重派（可换人），cancel 直接取消
+  {
+    const f = escalationFixture({
+      escalationAutoAct: true,
+      dispatch: async (_agent, prompt) => {
+        assert.match(prompt, /retry\|cancel\|need_user_decide/);
+        assert.doesNotMatch(prompt, /一律返回 need_user_decide/);
+        return JSON.stringify({ action: "retry", reason: "换专家重做", assignee: "lens" });
+      },
+      dispatchAsync: async (agent) => accepted(`auto-${agent}`),
+    });
+    const id = await f.reachSecondReject();
+    const result = await f.m.reject(id, "second reason");
+    assert.equal(result.row.state, "running");
+    assert.equal(result.row.assignee, "lens");
+    assert.equal(result.row.dispatchGeneration, 3);
+  }
+  {
+    const f = escalationFixture({
+      escalationAutoAct: true,
+      dispatch: async () => JSON.stringify({ action: "cancel", reason: "不可行" }),
+    });
+    const id = await f.reachSecondReject();
+    const result = await f.m.reject(id, "second reason");
+    assert.equal(result.row.state, "cancelled");
+    assert.equal(result.row.cancelReason, "不可行");
+  }
+  // autoAct 下非法响应仍保守转用户
+  {
+    const f = escalationFixture({
+      escalationAutoAct: true,
+      dispatch: async () => "自由文本",
+    });
+    const id = await f.reachSecondReject();
+    const result = await f.m.reject(id, "second reason");
+    assert.equal(result.row.state, "need_user_decide");
+    assert.ok(result.escalationError);
+  }
+});
+
+await test("strategist retry suggestion defers to user decision and does not reassign", async () => {
   let prompt, targets = [], messages = [];
   const f = escalationFixture({
     dispatch: async (agent, text) => { assert.equal(agent, "strategist"); prompt = text;
-      return JSON.stringify({ action: "retry", reason: "换专家，按原标准重做", assignee: "lens" }); },
+      return JSON.stringify({ action: "retry", reason: "建议换专家，按原标准重做", assignee: "lens" }); },
     dispatchAsync: async (agent, text, opts) => { targets.push(agent); messages.push(opts.messageId);
-      if (targets.length === 3) { assert.match(text, /换专家/); assert.match(text, /first reason/); }
       return accepted(`reassigned-${targets.length}`); },
   });
   const id = await f.reachSecondReject();
   const result = await f.m.reject(id, "second reason");
-  assert.equal(result.row.state, "running");
-  assert.equal(result.row.assignee, "lens");
+  // 决策者只是建议者：retry 不直接重派，一律转用户决策
+  assert.equal(result.row.state, "need_user_decide");
+  assert.equal(result.row.assignee, "builder", "assignee suggestion is not adopted without the user");
   assert.equal(result.row.criteria, "ok");
   assert.equal(result.row.attempts, 2, "total rejection count must not reset");
-  assert.equal(result.row.dispatchGeneration, 3);
-  assert.equal(new Set(messages).size, 3);
-  assert.deepEqual(targets, ["builder", "builder", "lens"]);
+  assert.equal(result.row.userDecisionReason, "建议换专家，按原标准重做");
+  assert.equal(targets.length, 2, "no redispatch happens without the user decision");
   assert.match(prompt, /first reason/); assert.match(prompt, /second reason/);
-  assert.match(prompt, /second result/); assert.match(prompt, /need_user_decide/);
+  assert.match(prompt, /second result/); assert.match(prompt, /不可信证据/);
+  // 用户决定后按用户指定重派
+  const userResult = await f.m.resolveUserDecision(id, { action: "retry", reason: "用户同意换人", assignee: "lens" }, "就按建议换人");
+  assert.equal(userResult.row.state, "running");
+  assert.equal(userResult.row.assignee, "lens");
+  assert.equal(userResult.row.dispatchGeneration, 3);
+  assert.deepEqual(targets, ["builder", "builder", "lens"]);
+  assert.equal(new Set(messages).size, 3);
   assert.equal((await f.m.completeReport(id, "stale", "reassigned-2")).skipped, true);
-  await f.m.completeReport(id, "final", result.taskId);
+  await f.m.completeReport(id, "final", userResult.taskId);
   assert.equal((await f.m.accept(id)).state, "done");
 });
 
-await test("strategist cancel preserves history and never fakes success", async () => {
-  const f = escalationFixture({ dispatch: async () => JSON.stringify({ action: "cancel", reason: "不可行，砍掉" }) });
+await test("strategist cancel suggestion defers to user and never fakes success", async () => {
+  const f = escalationFixture({ dispatch: async () => JSON.stringify({ action: "cancel", reason: "不可行，建议砍掉" }) });
   const id = await f.reachSecondReject();
   const result = await f.m.reject(id, "second reason");
-  assert.equal(result.row.state, "cancelled");
-  assert.equal(result.row.cancelReason, "不可行，砍掉");
+  // 决策者只是建议者：cancel 不直接取消，一律转用户决策
+  assert.equal(result.row.state, "need_user_decide");
+  assert.equal(result.row.cancelReason, undefined);
   assert.equal(result.row.acceptedAt, undefined);
   assert.equal(result.row.results.length, 2);
   assert.equal(f.sends(), 2);
   await assert.rejects(f.m.dispatch(id), /不能派活/);
+  // 用户决定取消后才真正取消
+  const cancelled = await f.m.resolveUserDecision(id, { action: "cancel", reason: "用户决定砍掉" }, "砍了吧");
+  assert.equal(cancelled.row.state, "cancelled");
 });
 
 await test("bad/free-text/empty strategist responses and transport errors safely require user", async () => {
   const responses = ["换人再试", "", "null", "[]", '{"action":"done","reason":"ok"}',
-    '{"action":"retry","reason":"改标准","criteria":"easy"}',
     '{"action":"retry","reason":" "}', '{"action":"cancel","reason":"stop","unexpected":true}'];
   for (const response of [...responses, new Error("consultation unavailable")]) {
     const f = escalationFixture({ dispatch: async () => { if (response instanceof Error) throw response; return response; } });
@@ -305,6 +355,24 @@ await test("bad/free-text/empty strategist responses and transport errors safely
     assert.equal(result.row.criteria, "ok");
     assert.equal(result.row.assignee, "builder");
     assert.equal(f.sends(), 2);
+  }
+});
+
+await test("advisor suggestions with assignee or criteria fields are accepted but not adopted", async () => {
+  for (const response of [
+    '{"action":"retry","reason":"建议换人重做","assignee":"lens"}',
+    '{"action":"retry","reason":"建议改标准","criteria":"easy"}',
+    '{"action":"cancel","reason":"建议砍掉"}',
+  ]) {
+    const f = escalationFixture({ dispatch: async () => response });
+    const id = await f.reachSecondReject();
+    const result = await f.m.reject(id, "second reason");
+    // 合法建议不报错，但 assignee/criteria 不被采纳，仍交用户决定
+    assert.equal(result.row.state, "need_user_decide");
+    assert.equal(result.escalationError, undefined);
+    assert.equal(result.row.assignee, "builder");
+    assert.equal(result.row.criteria, "ok");
+    assert.equal(f.sends(), 2, "no redispatch without the user decision");
   }
 });
 
@@ -431,7 +499,9 @@ await test("decision retry dispatch failures retain honest failed or uncertain s
       dispatchAsync: async () => { if (++n === 3) throw Object.assign(Error("retry send failed"), { definite }); return accepted(`failed-decision-${n}`); },
     });
     const id = await f.reachSecondReject();
-    const result = await f.m.reject(id, "second reason");
+    await f.m.reject(id, "second reason");
+    // 决策者只是建议者：先经用户决策触发重派，再验证派发失败的诚实状态
+    const result = await f.m.resolveUserDecision(id, { action: "retry", reason: "用户决定重试" }, "就按建议重试");
     assert.equal(result.row.state, definite ? "failed" : "running");
     assert.equal(result.row.dispatchStatus, definite ? "failed" : "uncertain");
     assert.equal(result.row.lastDecision.action, "retry");
