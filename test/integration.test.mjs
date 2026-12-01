@@ -80,6 +80,21 @@ test("defaults have no local roles or outbound integrations", () => {
   assert.equal(agentLabel({ agents: { entries: { arbitrary: { name: "Display" } } } }, "arbitrary"), "Display");
 });
 
+test("OpenProject can be omitted or disabled without status mappings", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../openclaw.plugin.json", import.meta.url)));
+  const pmtool = manifest.configSchema.properties.pmtool;
+  assert.equal(pmtool.properties.enabled.default, false);
+  assert.equal(pmtool.properties.statusMap.required, undefined);
+  const group = manifest.configGroups.find((item) => item.id === "openproject");
+  assert.deepEqual(group.properties, ["pmtool"]);
+  assert.match(group.title, /默认关闭/);
+  assert.match(manifest.uiHints["pmtool.enabled"].label, /总开关/);
+  assert.match(manifest.uiHints["pmtool.enabled"].help, /无需填写/);
+  assert.deepEqual(readOptions({ pmtool: {} }).pmtool, { enabled: false });
+  assert.deepEqual(readOptions({ pmtool: { enabled: false, statusMap: {} } }).pmtool, { enabled: false });
+  assert.throws(() => readOptions({ pmtool: { enabled: true } }), /OpenProject/);
+});
+
 test("identity, tool names and storage do not collide with existing plugin", async () => {
   const h = harness();
   try {
@@ -97,6 +112,37 @@ test("identity, tool names and storage do not collide with existing plugin", asy
     assert.equal(row.origin.sessionKey, "agent:coordinator:test");
     assert.match(row.id, /^sm-/);
     assert.equal(h.channelLoads, 0);
+  } finally { await h.close(); }
+});
+
+test("cross-session task access is rejected and listings are scoped", async () => {
+  const h = harness({ a2a: { peerMap: { worker: "worker-peer" } } });
+  try {
+    // coordinator 会话建单
+    const created = await h.call("smtask_create", { goal: "A task", criteria: "Evidence", assignee: "worker" });
+    const id = created.details.id;
+    const outsiders = [
+      { agentId: "monitor", sessionKey: "agent:monitor:other" },
+      { agentId: "coordinator", sessionKey: "agent:coordinator:other" },
+      { agentId: "coordinator", sessionKey: undefined },
+      { agentId: undefined, sessionKey: "agent:coordinator:test" },
+    ];
+    for (const outsider of outsiders) {
+      for (const [name, params] of [
+        ["smtask_dispatch", { id }], ["smtask_accept", { id }],
+        ["smtask_cancel", { id, reason: "outsider" }], ["smtask_reject", { id, reason: "outsider" }],
+        ["smtask_user_decision", { id, action: "cancel", reason: "outsider", userQuote: "假原话" }],
+        ["smtask_status", { id }],
+      ]) {
+        const r = await h.call(name, params, outsider);
+        assert.match(r.content[0].text, /无权访问/, `${name} 应被拒绝`);
+      }
+      const list = await h.call("smtask_status", {}, outsider);
+      assert.match(list.content[0].text, /没有任务/);
+    }
+    const ok = await h.call("smtask_status", { id });
+    assert.match(ok.content[0].text, /A task/);
+    assert.equal(ok.details.origin, undefined);
   } finally { await h.close(); }
 });
 

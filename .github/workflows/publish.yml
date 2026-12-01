@@ -1,0 +1,76 @@
+name: Publish to ClawHub
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Verify and package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out tagged commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: Verify tag and main branch
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          node -e '
+            const tag = process.env.RELEASE_TAG;
+            const pkg = require("./package.json");
+            const manifest = require("./openclaw.plugin.json");
+            if (!/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag)) throw Error("tag must be vMAJOR.MINOR.PATCH");
+            if (tag !== `v${pkg.version}` || pkg.version !== manifest.version) throw Error("tag and package/manifest versions must match");
+          '
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          git merge-base --is-ancestor "$RELEASE_SHA" refs/remotes/origin/main
+
+      - name: Run tests
+        run: npm test
+
+      - name: Create package
+        run: npm pack --pack-destination "$RUNNER_TEMP"
+
+      - name: Upload package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: smtask-package
+          path: ${{ runner.temp }}/qliangw-smtask-*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish package
+    needs: build
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: openclaw/clawhub/.github/workflows/package-publish.yml@47b9edbe0a4ccb63e0dab43f19831d13f70b2a46
+    with:
+      dry_run: false
+      family: code-plugin
+      package_artifact_name: smtask-package
+      source_repo: ${{ github.repository }}
+      source_commit: ${{ github.sha }}
+      source_ref: ${{ github.ref_name }}
+      wait_for_publication: true
+    secrets:
+      clawhub_token: ${{ secrets.CLAWHUB_TOKEN }}

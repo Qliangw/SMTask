@@ -11,6 +11,10 @@ export function readOptions(raw = {}) {
   for (const key of ["defaultOwner", "escalationAgent"]) {
     if (raw[key] !== undefined && raw[key] !== null && !AGENT_ID.test(raw[key])) throw new Error(`${key} 必须是有效 agent ID`);
   }
+  const escalationAutoAct = raw.escalation?.autoAct === true;
+  if (escalationAutoAct && !raw.escalationAgent) {
+    throw new Error("escalation.autoAct 只能在配置了 escalationAgent 时启用");
+  }
   const peerMap = raw.a2a?.peerMap ?? {};
   if (!peerMap || typeof peerMap !== "object" || Array.isArray(peerMap)) throw new Error("a2a.peerMap 必须是对象");
   for (const [id, peer] of Object.entries(peerMap)) {
@@ -28,6 +32,7 @@ export function readOptions(raw = {}) {
     dispatchTimeoutMs,
     defaultOwner: raw.defaultOwner ?? null,
     escalationAgent: raw.escalationAgent ?? null,
+    escalationAutoAct,
     a2a: { peerMap: { ...peerMap } },
     fallback,
     pmtool: validatePmtoolOptions(raw.pmtool ?? { enabled: false }),

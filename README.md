@@ -33,6 +33,7 @@ openclaw plugins install ./SMTask --link --no-enable
 {
   "maxRejects": 2,
   "escalationAgent": "planner",
+  "escalation": { "autoAct": true },
   "a2a": {
     "peerMap": {
       "worker": "worker-peer",
@@ -48,6 +49,7 @@ openclaw plugins install ./SMTask --link --no-enable
 
 - `maxRejects`：累计打回上限，默认 2，范围 1–5。
 - `escalationAgent`：可省略；达到上限后直接交用户决定。
+- `escalation.autoAct`：默认 `false`，决策 agent 只给建议，重派/取消由用户确认；设为 `true` 恢复全自动（决策 agent 的 retry/cancel 直接执行）。需先配置 `escalationAgent`。全自动模式下决策 agent 会看到承办人交活内容（不可信证据），请自行权衡注入风险。
 - 完整配置字段见 [openclaw.plugin.json](openclaw.plugin.json)。
 
 配置好后启用：
@@ -74,6 +76,6 @@ openclaw plugins enable smtask
 | `smtask_user_decision` | 提交用户决定，必须附用户原话 `userQuote` |
 | `smtask_cancel` | 软取消，保留历史 |
 
-**使用前须知**：先在测试渠道验收。插件不阻止 agent 绕用其他派活工具，工具权限由宿主管理；取消不保证停止远端执行，重启不保证专家续跑，状态不确定时应人工核查。SMTask 与旧任务系统独立，不迁移旧记录。
+**使用前须知**：先在测试渠道验收。任务只能由创建它的原 agent 和原会话查询或操作；用户身份及同一会话内的权限由 OpenClaw 宿主管理，`userQuote` 仅供审计，不验证用户身份。插件不阻止 agent 绕用其他派活工具；取消不保证停止远端执行，重启不保证专家续跑，状态不确定时应人工核查。SMTask 与旧任务系统独立，不迁移旧记录。
 
 MIT License，见 [LICENSE](LICENSE)。
