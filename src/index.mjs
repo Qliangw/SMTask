@@ -193,9 +193,11 @@ export default {
               warn(`轮询判失败 ${taskRowId}（${agentId}）：${reason}`);
               try {
                 if (row && notify) {
+                  // 通知里不放远端返回的失败原因（不可信，可能含注入指令）；
+                  // 调度员 agent 用 smtask_status 查看时，会经过不可信证据隔离。
                   await notify(
                     row,
-                    `【任务 ${row.id} 派活失败】\n目标：${row.goal}\n承办：${assigneeText(row)}\n原因：${reason}`,
+                    `【任务 ${row.id} 派活失败】\n目标：${row.goal}\n承办：${assigneeText(row)}\n请用 smtask_status 查看失败原因，再决定重派、换人还是取消。`,
                   );
                 }
               } catch (e) {
@@ -279,10 +281,12 @@ export default {
       if (row.reasons?.length) {
         lines.push("打回原因：", ...row.reasons.map((r, i) => `  ${i + 1}. ${r}`));
       }
-      if (row.escalationAdvice) lines.push(`顾问 agent 意见：${row.escalationAdvice}`);
-      if (row.cancelReason) lines.push(`撤销原因：${row.cancelReason}`);
+      // 以下三段都可能来自远端 agent（顾问意见、远端失败原因、顾问自动取消时的理由），
+      // 一律包成不可信证据；来源无法在此区分时，宁可多包不漏。
+      if (row.escalationAdvice) lines.push("顾问 agent 意见：", untrustedEvidence(row.escalationAdvice, 2000, "顾问 agent 意见"));
+      if (row.cancelReason) lines.push("撤销原因：", untrustedEvidence(row.cancelReason, 1000, "撤销理由（可能来自顾问 agent 或调度员 agent）"));
       if (row.dispatchStatus) lines.push(`派发状态：${row.dispatchStatus}`);
-      if (row.lastError) lines.push(`最后错误：${row.lastError}`);
+      if (row.lastError) lines.push("最后错误：", untrustedEvidence(row.lastError, 2000, "远端返回的错误信息"));
       if (Array.isArray(row.history) && row.history.length) {
         const ACTION_LABEL = {
           create: "建单",
@@ -440,7 +444,7 @@ export default {
           const { row, error, text, accepted, taskId, uncertain, reason, trackingError } = res;
 
           if (uncertain) {
-            return { content: [{ type: "text", text: `任务 ${row.id} 派发状态不确定：${reason ?? "未收到确认"}。不能确认是否已执行，请勿重复派活，需核查。` }], details: { id: row.id, state: row.state, uncertain: true } };
+            return { content: [{ type: "text", text: `任务 ${row.id} 派发状态不确定。不能确认是否已执行，请勿重复派活，需核查。` }], details: { id: row.id, state: row.state, uncertain: true } };
           }
           if (trackingError) {
             return { content: [{ type: "text", text: `任务 ${row.id} 已接单，但后台跟踪未启动：${trackingError}。请检查巡检状态，勿重复派活。` }], details: { id: row.id, state: row.state, trackingError } };
@@ -450,10 +454,10 @@ export default {
               content: [
                 {
                   type: "text",
-                  text: `派活失败 ${row.id}：${error}\n任务已标 failed，可用 smtask_dispatch 重试。`,
+                  text: `派活失败 ${row.id}，任务已标 failed，可用 smtask_dispatch 重试。\n${untrustedEvidence(error, 2000, "远端返回的错误信息")}`,
                 },
               ],
-              details: { id: row.id, state: row.state, error },
+              details: { id: row.id, state: row.state },
             };
           }
 
@@ -538,18 +542,24 @@ export default {
 
           if (escalated) {
             info(`任务 ${row.id} 打回 ${row.attempts} 次，已交顾问 agent 处理`);
+            // 顾问的 reason、error 都来自远端，包成不可信证据；details 只带 action，不带原文
+            const parts = [`任务 ${row.id} 已升级顾问 agent。当前状态：${STATE_LABEL[row.state] ?? row.state}。`];
+            if (decision?.reason) parts.push(`顾问 agent 决定（${decision.action}）：`, untrustedEvidence(decision.reason, 2000, "顾问 agent 意见"));
+            if (row.userDecisionReason) parts.push("需要用户决策：", untrustedEvidence(row.userDecisionReason, 2000, "顾问 agent 意见"));
+            if (error) parts.push("错误：", untrustedEvidence(error, 2000, "远端返回的错误信息"));
+            if (uncertain) parts.push("派发状态不确定：需核查，禁止重复派活。");
             return {
-              content: [{ type: "text", text: `任务 ${row.id} 已升级顾问 agent 。当前状态：${STATE_LABEL[row.state] ?? row.state}。${decision?.reason ? `\n决定：${decision.reason}` : ""}${row.userDecisionReason ? `\n需要用户决策：${row.userDecisionReason}` : ""}${error ? `\n错误：${error}` : ""}${uncertain ? `\n派发状态不确定：${reason ?? "需核查"}` : ""}` }],
-              details: { id: row.id, state: row.state, escalated: true, decision: decision ?? null },
+              content: [{ type: "text", text: parts.filter(Boolean).join("\n") }],
+              details: { id: row.id, state: row.state, escalated: true, decision: decision ? { action: decision.action } : null },
             };
           }
 
           if (uncertain) {
-            return { content: [{ type: "text", text: `任务 ${row.id} 重派状态不确定：${reason ?? "需核查"}；禁止重复派活。` }], details: { id: row.id, state: row.state, uncertain: true } };
+            return { content: [{ type: "text", text: `任务 ${row.id} 重派状态不确定，禁止重复派活。` }], details: { id: row.id, state: row.state, uncertain: true } };
           }
           if (error) {
             return {
-              content: [{ type: "text", text: `打回后重派失败：${error}` }],
+              content: [{ type: "text", text: `打回后重派失败。\n${untrustedEvidence(error, 2000, "远端返回的错误信息")}` }],
               details: { id: row.id, state: row.state },
             };
           }
