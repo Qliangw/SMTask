@@ -64,7 +64,7 @@ openclaw plugins enable smtask
 
 - **调度员 agent**：先用 `smtask_create` 填写目标、执行者 agent 和验收标准，再用 `smtask_dispatch` 派发；确认接单后立即回执。收到交活通知时查询结果，验收后在原会话汇报。
 - **执行者 agent**：直接回复结果、证据和产物，不另发消息回报。
-- **顾问 agent**：返回 JSON，`action` 为 `retry`、`cancel` 或 `need_user_decide`，并填写 `reason`；重试时可指定 `assignee`，不能修改验收标准。
+- **顾问 agent**：返回 JSON，`action` 为 `retry`、`cancel` 或 `need_user_decide`，并填写 `reason`，不能修改验收标准。`assignee` 只能作为建议：即使开启 `autoAct` 也不会直接换人，换人一律交用户批准。
 
 | 工具 | 用途 |
 |---|---|
