@@ -135,7 +135,7 @@ stateDiagram-v2
 | 打回上限 | `reject` | 打回次数加一后与 `maxRejects` 比较，默认 2 |
 | 决策校验 | `validateDecision` | 动作必须是枚举值，理由不能为空，不能带未知字段 |
 | 用户原话 | `resolveUserDecision` | 用户决策必须附 `userQuote` |
-| 顾问 agent 权限 | `validateDecision` | 顾问 agent 不能提供 `criteria`，只有用户可以 |
+| 顾问 agent 权限 | `validateDecision` / `decide` | 顾问 agent 不能提供 `criteria`；其 `assignee` 只是建议，即使 `autoAct` 也降级为需用户决策 |
 
 ## 7. 同一任务内的串行化
 
