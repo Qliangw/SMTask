@@ -21,24 +21,24 @@
 
 | 事件 | 触发者 | 说明 |
 |---|---|---|
-| `create` | 总管 | 建单 |
+| `create` | 调度员 agent | 建单 |
 | `dispatch` | 系统 | 准备派发（首派、重试共用） |
 | `redispatch` | 系统 | 打回后自动重派 |
 | `dispatched_async` / `redispatched_async` | 系统 | 派出且已接单 |
-| `report` | 承办人 | 交活 |
-| `report_empty` | 承办人 | 交活内容为空 |
+| `report` | 执行者 agent | 交活 |
+| `report_empty` | 执行者 agent | 交活内容为空 |
 | `dispatch_failed_async` | 系统 | 派发后明确的远端终态，或轮询判失败 |
 | `dispatch_uncertain` | 系统 | 无法确认是否已接单，**不迁移** |
-| `accept` | 总管 | 验收通过 |
-| `reject` | 总管 | 验收不通过 |
+| `accept` | 调度员 agent | 验收通过 |
+| `reject` | 调度员 agent | 验收不通过 |
 | `escalate` | 系统 | 打回次数达到上限 |
-| `escalation_advice` | 系统 | 决策者返回了意见文本 |
-| `escalation_failed` | 系统 | 决策者调用失败或返回格式不合法 |
-| `escalation_agent_decision` | 决策者 | 给出重试、取消或转用户 |
+| `escalation_advice` | 系统 | 顾问 agent 返回了意见文本 |
+| `escalation_failed` | 系统 | 顾问 agent 调用失败或返回格式不合法 |
+| `escalation_agent_decision` | 顾问 agent | 给出重试、取消或转用户 |
 | `user_decision` | 用户 | 给出重试、接受或取消，必须附用户原话 |
-| `cancel` | 总管或决策者 | 撤销任务 |
+| `cancel` | 调度员 agent 或顾问 agent | 撤销任务 |
 | `user_retry` | 系统 | 用户决定重试后自动重派 |
-| `escalation_agent_retry` | 系统 | 决策者决定重试后自动重派 |
+| `escalation_agent_retry` | 系统 | 顾问 agent 决定重试后自动重派 |
 | `escalation_notified` | 系统 | 需用户决策的通知已发出 |
 | `escalation_notify_failed` | 系统 | 需用户决策的通知发送失败，**不迁移** |
 | `recovery_unresolved` | 系统 | 重启后找到无法恢复跟踪的任务，**不迁移** |
@@ -59,7 +59,7 @@ stateDiagram-v2
 
     reported --> done : accept / 记录验收说明
     reported --> rejected : reject [次数 < maxRejects]
-    reported --> escalated : reject [次数 >= maxRejects] / 询问决策者
+    reported --> escalated : reject [次数 >= maxRejects] / 询问顾问 agent
     reported --> cancelled : cancel
 
     rejected --> running : redispatch [检查通过] / 自动重派
@@ -67,7 +67,7 @@ stateDiagram-v2
 
     escalated --> running : escalation_agent_decision(retry) / 重派
     escalated --> cancelled : escalation_agent_decision(cancel)
-    escalated --> need_user_decide : escalation_agent_decision(need_user_decide) [或未配置决策者或决策失败] / 通知原会话
+    escalated --> need_user_decide : escalation_agent_decision(need_user_decide) [或未配置顾问 agent 或决策失败] / 通知原会话
     escalated --> cancelled : cancel
 
     need_user_decide --> running : user_decision(retry) [附用户原话] / 重派
@@ -88,22 +88,22 @@ stateDiagram-v2
 
 | # | 起点 | 事件 | 条件 | 终点 | 动作 |
 |---|---|---|---|---|---|
-| 1 | `[*]` | `create` | | `created` | 保存目标、承办人、验收标准、原会话 |
+| 1 | `[*]` | `create` | | `created` | 保存目标、执行者 agent 、验收标准、原会话 |
 | 2 | `created` | `dispatch` | 派发前检查通过 | `running` | 先落库再发送任务；派不出去见第 6、7 行 |
 | 3 | `created` | `cancel` | | `cancelled` | 记录撤销原因 |
 | 4 | `running` | `report` | 结果非空，且派发轮次匹配 | `reported` | 保存结果，通知原会话 |
-| 5 | `running` | `report_empty` | 结果为空 | `failed` | 记录“专家返回空结果” |
-| 6 | `running` | `dispatch_failed_async` | 明确未接单，或 A2A 远端终态 | `failed` | 停止轮询，通知总管 |
+| 5 | `running` | `report_empty` | 结果为空 | `failed` | 记录“执行者 agent 返回空结果” |
+| 6 | `running` | `dispatch_failed_async` | 明确未接单，或 A2A 远端终态 | `failed` | 停止轮询，通知调度员 agent |
 | 7 | `running` | `cancel` | | `cancelled` | 停止轮询 |
 | 8 | `reported` | `accept` | | `done` | 记录验收说明 |
 | 9 | `reported` | `reject` | 打回后次数 < `maxRejects` | `rejected` | 记录原因，准备自动重派 |
-| 10 | `reported` | `reject` | 打回后次数 >= `maxRejects` | `escalated` | 记录原因，询问决策者 |
+| 10 | `reported` | `reject` | 打回后次数 >= `maxRejects` | `escalated` | 记录原因，询问顾问 agent |
 | 11 | `reported` | `cancel` | | `cancelled` | 记录撤销原因 |
 | 12 | `rejected` | `dispatch` | 自动重派，检查通过 | `running` | 派发轮次加一，带上打回原因 |
 | 13 | `rejected` | `cancel` | | `cancelled` | 记录撤销原因 |
 | 14 | `escalated` | `escalation_agent_decision` | 决策为 `retry` | `running` | 派发轮次加一，重派 |
 | 15 | `escalated` | `escalation_agent_decision` | 决策为 `cancel` | `cancelled` | 记录决策 |
-| 16 | `escalated` | `escalation_agent_decision` | 决策为 `need_user_decide`，或未配置决策者，或决策失败 | `need_user_decide` | 保存决策者意见，通知原会话 |
+| 16 | `escalated` | `escalation_agent_decision` | 决策为 `need_user_decide`，或未配置顾问 agent ，或决策失败 | `need_user_decide` | 保存顾问 agent 意见，通知原会话 |
 | 17 | `escalated` | `cancel` | | `cancelled` | 记录撤销原因 |
 | 18 | `need_user_decide` | `user_decision` | 决策为 `retry`，且附有用户原话 | `running` | 派发轮次加一，重派 |
 | 19 | `need_user_decide` | `user_decision` | 决策为 `accept`，且附有用户原话 | `done` | 记录决策 |
@@ -135,7 +135,7 @@ stateDiagram-v2
 | 打回上限 | `reject` | 打回次数加一后与 `maxRejects` 比较，默认 2 |
 | 决策校验 | `validateDecision` | 动作必须是枚举值，理由不能为空，不能带未知字段 |
 | 用户原话 | `resolveUserDecision` | 用户决策必须附 `userQuote` |
-| 决策者权限 | `validateDecision` | 决策者不能提供 `criteria`，只有用户可以 |
+| 顾问 agent 权限 | `validateDecision` | 顾问 agent 不能提供 `criteria`，只有用户可以 |
 
 ## 7. 同一任务内的串行化
 
