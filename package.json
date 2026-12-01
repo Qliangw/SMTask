@@ -1,0 +1,21 @@
+{
+  "name": "@qliangw/smtask",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Configurable asynchronous task state machine for OpenClaw.",
+  "license": "MIT",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:core": "node --test test/machine.test.mjs",
+    "test:reliability": "node --test test/reliability.test.mjs",
+    "test:poller": "node --test test/poller.test.mjs",
+    "test:openproject": "node --test test/pmtool.test.mjs",
+    "test:integration": "node --test test/integration.test.mjs"
+  },
+  "openclaw": {
+    "extensions": ["./src/index.mjs"],
+    "compat": { "pluginApi": ">=2026.11.12" },
+    "build": { "openclawVersion": "2026.11.12" }
+  }
+}
