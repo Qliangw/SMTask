@@ -1,6 +1,6 @@
 {
   "name": "@qliangw/smtask",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "type": "module",
   "description": "Configurable asynchronous task state machine for OpenClaw.",
   "author": { "name": "Qliangw", "url": "https://github.com/Qliangw/SMTask" },
