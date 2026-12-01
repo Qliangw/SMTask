@@ -172,7 +172,7 @@ await test("missing package and malformed IDs never trigger writes", async () =>
 
 await test("titles are role independent and result summaries are bounded", async () => {
   assert.equal(titleOf("Ask Planner to check. Next?"), "Ask Planner to check. Next");
-  assert.equal(titleOf("请某位专家审查。随后报告"), "请某位专家审查");
+  assert.equal(titleOf("请某位执行者 agent 审查。随后报告"), "请某位执行者 agent 审查");
   assert.equal(titleOf(""), "（无标题）");
   assert.equal(Array.from(titleOf("a".repeat(80))).length, 60);
   assert.ok(resultDescription({ ...row, lastResult: "x".repeat(5000) }).length < 1500);

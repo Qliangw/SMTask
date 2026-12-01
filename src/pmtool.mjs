@@ -3,9 +3,9 @@ const STATES = ["created", "running", "reported", "rejected", "escalated", "need
 export const STATE_NOTE = {
   created: "建单",
   running: "已派出",
-  reported: "承办人交活，待验收",
+  reported: "执行者 agent 交活，待验收",
   rejected: "验收不通过，已打回重派",
-  escalated: "打回超限，转决策者处理",
+  escalated: "打回超限，转顾问 agent 处理",
   need_user_decide: "等用户决策",
   done: "验收通过",
   failed: "派活失败",

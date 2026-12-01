@@ -50,7 +50,7 @@ export function createA2aDispatch({ api, options = {}, getOptions = () => option
     const bindings = (cfg.bindings ?? []).filter((binding) =>
       binding.match?.channel === "a2a" && binding.match?.peer?.kind === "direct" && binding.match.peer.id === peerId);
     if (bindings.length !== 1 || bindings[0].agentId !== agentId) {
-      throw new Error(`A2A peer「${peerId}」必须唯一绑定到 agent「${agentId}」`);
+      throw new Error(`A2A peer「${peerId}」必须唯一绑定到 agent 「${agentId}」`);
     }
     const t = peers?.[peerId]?.token;
     if (typeof t !== "string" || !t.trim()) throw new Error(`A2A peer「${peerId}」未配置 token`);
@@ -61,7 +61,7 @@ export function createA2aDispatch({ api, options = {}, getOptions = () => option
   const nextId = (prefix) => `${prefix}-${Date.now()}-${++seq}`;
 
   /**
-   * 派活给指定 agent，等结果。
+   * 派活给指定 agent ，等结果。
    * 成功返回文本；失败抛错（带 task state 与原因）。
    */
   /** 从 task 里抽文本。 */
@@ -235,7 +235,7 @@ export function createA2aDispatch({ api, options = {}, getOptions = () => option
     return { state, text: "", failed: false, reason: "" };
   };
 
-  /** 同步版（保留，用于必须当场要结果的场景，如升级决策者）。 */
+  /** 同步版（保留，用于必须当场要结果的场景，如升级顾问 agent ）。 */
   const dispatch = async (agentId, prompt, timeoutMs = DEFAULT_TIMEOUT_MS) => {
     const config = readConfig();
     const { url } = config;
@@ -313,7 +313,7 @@ export function createA2aDispatch({ api, options = {}, getOptions = () => option
     }
   };
 
-  /** 列出所有可派活的 agent。 */
+  /** 列出所有可派活的 agent 。 */
   const availableAgents = () => {
     try {
       const { cfg } = readConfig();

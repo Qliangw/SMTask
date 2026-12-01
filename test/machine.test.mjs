@@ -23,7 +23,7 @@ function fakeA2A({ reply = "结果", failSend = false } = {}) {
       n += 1;
       return { taskId: `a2a-${n}`, state: "TASK_STATE_WORKING", doneNow: false, text: "", contextId: null };
     },
-    /** 同步版：给升级决策者用 */
+    /** 同步版：给升级顾问 agent 用 */
     dispatchSync: async (agentId) => reply,
     track: (t) => tracked.push(t),
     tracked,
@@ -88,9 +88,9 @@ console.log("\n=== 第三部分：poller 收口 → reported ===");
   const d = await m.dispatch(t.id);
 
   // 模拟 poller 拿到结果
-  const r = await m.completeReport(t.id, "专家干完了", d.taskId);
+  const r = await m.completeReport(t.id, "执行者 agent 干完了", d.taskId);
   check("收口后 state=reported", r.row.state === "reported", r.row.state);
-  check("结果被记录", r.row.lastResult === "专家干完了");
+  check("结果被记录", r.row.lastResult === "执行者 agent 干完了");
   check("results 数组有记录", r.row.results.length === 1);
   check("记了 lastA2aTaskId", r.row.lastA2aTaskId === d.taskId);
 
@@ -176,9 +176,9 @@ console.log("\n=== 第六部分：打回 → 自动重派（异步）→ 升级 
   // 第二次打回 → 升级
   const r2 = await m.reject(t.id, "还是不对");
   check("第2次打回触发升级", r2.escalated === true, r2.escalated);
-  check("决策者需用户决策 → need_user_decide", r2.row.state === "need_user_decide", r2.row.state);
+  check("顾问 agent 需用户决策 → need_user_decide", r2.row.state === "need_user_decide", r2.row.state);
   check("history 保留 escalated 中间态", r2.row.history.some(h => h.action === "escalate" && h.toState === "escalated"));
-  check("决策者意见已存", Boolean(r2.row.escalationAdvice), r2.row.escalationAdvice);
+  check("顾问 agent 意见已存", Boolean(r2.row.escalationAdvice), r2.row.escalationAdvice);
   check("两次原因都记下", r2.row.reasons.length === 2);
 }
 
