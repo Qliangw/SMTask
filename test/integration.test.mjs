@@ -80,6 +80,21 @@ test("defaults have no local roles or outbound integrations", () => {
   assert.equal(agentLabel({ agents: { entries: { arbitrary: { name: "Display" } } } }, "arbitrary"), "Display");
 });
 
+test("OpenProject can be omitted or disabled without status mappings", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../openclaw.plugin.json", import.meta.url)));
+  const pmtool = manifest.configSchema.properties.pmtool;
+  assert.equal(pmtool.properties.enabled.default, false);
+  assert.equal(pmtool.properties.statusMap.required, undefined);
+  const group = manifest.configGroups.find((item) => item.id === "openproject");
+  assert.deepEqual(group.properties, ["pmtool"]);
+  assert.match(group.title, /默认关闭/);
+  assert.match(manifest.uiHints["pmtool.enabled"].label, /总开关/);
+  assert.match(manifest.uiHints["pmtool.enabled"].help, /无需填写/);
+  assert.deepEqual(readOptions({ pmtool: {} }).pmtool, { enabled: false });
+  assert.deepEqual(readOptions({ pmtool: { enabled: false, statusMap: {} } }).pmtool, { enabled: false });
+  assert.throws(() => readOptions({ pmtool: { enabled: true } }), /OpenProject/);
+});
+
 test("identity, tool names and storage do not collide with existing plugin", async () => {
   const h = harness();
   try {

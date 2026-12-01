@@ -5,6 +5,11 @@
   "description": "异步任务状态机：派发、验收、打回、升级与原会话回报。",
   "categories": ["agent-orchestration"],
   "activation": { "onStartup": true },
+  "configGroups": [
+    { "id": "general", "title": "基本设置", "order": 10, "properties": ["enabled", "defaultOwner", "dispatchTimeoutMs", "maxRejects", "escalationAgent", "escalation", "a2a"] },
+    { "id": "fallback", "title": "重启通知兜底（可选）", "order": 20, "properties": ["fallback"] },
+    { "id": "openproject", "title": "OpenProject 台账（可选，默认关闭）", "order": 30, "properties": ["pmtool"] }
+  ],
   "uiHints": {
     "enabled": { "label": "启用 SMTask", "help": "控制插件任务功能；默认开启。" },
     "defaultOwner": { "label": "默认任务归属 Agent ID", "help": "可留空，默认使用建单所在会话的 agent ID；这是内部 ID，不是中文显示名，也不改变回报会话。", "placeholder": "例如 main" },
@@ -17,7 +22,8 @@
     "fallback.channel": { "label": "兜底通知渠道", "help": "仅启用兜底时必填：填写已配置且支持发送文本的渠道 ID，例如 feishu。", "placeholder": "例如 feishu" },
     "fallback.accountId": { "label": "兜底渠道账号 ID", "help": "仅启用兜底时必填：填写该渠道中已有的账号 ID；不是接收人的 ID。", "placeholder": "例如 default" },
     "fallback.to": { "label": "兜底通知接收目标", "help": "仅启用兜底时必填：填写该渠道支持的完整接收目标。请确认目标确实属于授权接收人。", "placeholder": "按渠道要求填写接收目标" },
-    "pmtool.enabled": { "label": "启用 OpenProject 台账同步", "help": "默认关闭。开启后还需填写服务地址、项目 ID、类型 ID、全部状态映射，并配置一个凭据来源。" },
+    "pmtool": { "label": "OpenProject 台账配置", "help": "可选功能：先决定是否开启。开关关闭时不使用台账，不需要填写下方配置；开启后才需要填写。" },
+    "pmtool.enabled": { "label": "【总开关】启用 OpenProject 台账记录", "help": "默认关闭。关闭时不连接 OpenProject，以下台账配置无需填写；开启后才需要配置服务地址、项目、类型、状态映射和凭据来源。" },
     "pmtool.baseUrl": { "label": "OpenProject 服务地址", "help": "启用台账时必填：填写完整 HTTP(S) 服务根地址；不要填写 /api/v3、账号密码、查询参数或片段。", "placeholder": "例如 https://projects.example.com" },
     "pmtool.projectId": { "label": "OpenProject 项目 ID", "help": "启用台账时必填：填写工作包所属项目的数字 ID，必须为正整数。" },
     "pmtool.typeId": { "label": "OpenProject 工作包类型 ID", "help": "启用台账时必填：填写该项目使用的工作包类型数字 ID，必须为正整数。" },
@@ -88,8 +94,7 @@
               "done": { "type": "integer", "minimum": 1 },
               "failed": { "type": "integer", "minimum": 1 },
               "cancelled": { "type": "integer", "minimum": 1 }
-            },
-            "required": ["created", "running", "reported", "rejected", "escalated", "need_user_decide", "done", "failed", "cancelled"]
+            }
           }
         }
       }
