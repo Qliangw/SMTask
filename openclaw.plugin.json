@@ -1,7 +1,7 @@
 {
   "id": "smtask",
   "name": "SMTask",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "异步任务状态机：派发、验收、打回、升级与原会话回报。",
   "categories": ["agent-orchestration"],
   "activation": { "onStartup": true },
