@@ -20,10 +20,18 @@ OpenClaw 的异步任务管理插件。开发版，尚未完成真实渠道验�
 需要 Node.js 24+、OpenClaw 2026.11.12 接口，以及同一网关内已配置的 A2A 通道。
 
 ```bash
+openclaw plugins install clawhub:@qliangw/smtask
+```
+
+ClawHub 上默认是社区频道，安装后需要自行启用（见下文）。想从源码安装、跟踪开发版：
+
+```bash
 git clone --branch develop https://github.com/Qliangw/SMTask.git
 npm --prefix ./SMTask test
 openclaw plugins install ./SMTask --link --no-enable
 ```
+
+从 ClawHub 装的包，OpenClaw 可能标记来源不可验证（`provenance-invalid`）并在启动时告警——这是因为它不在 OpenClaw 的官方插件目录里；功能不受影响。
 
 ### 2. 配置
 
