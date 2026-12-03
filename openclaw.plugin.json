@@ -1,7 +1,7 @@
 {
   "id": "smtask",
   "name": "SMTask",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "异步任务状态机：派发、验收、打回、升级与原会话回报。",
   "categories": ["agent-orchestration"],
   "activation": { "onStartup": true },
@@ -24,7 +24,8 @@
     "fallback.to": { "label": "兜底通知接收目标", "help": "仅启用兜底时必填：填写该渠道支持的完整接收目标。请确认目标确实属于授权接收人。", "placeholder": "按渠道要求填写接收目标" },
     "pmtool": { "label": "OpenProject 台账配置", "help": "可选功能：先决定是否开启。开关关闭时不使用台账，不需要填写下方配置；开启后才需要填写。" },
     "pmtool.enabled": { "label": "【总开关】启用 OpenProject 台账记录", "help": "默认关闭。关闭时不连接 OpenProject，以下台账配置无需填写；开启后才需要配置服务地址、项目、类型、状态映射和凭据来源。" },
-    "pmtool.baseUrl": { "label": "OpenProject 服务地址", "help": "启用台账时必填：填写完整 HTTP(S) 服务根地址；不要填写 /api/v3、账号密码、查询参数或片段。", "placeholder": "例如 https://projects.example.com" },
+    "pmtool.baseUrl": { "label": "OpenProject 服务地址", "help": "启用台账时必填：填写完整的 HTTPS 服务根地址；不要填写 /api/v3、账号密码、查询参数或片段。明文 HTTP 只允许回环地址，且需额外开启 allowInsecureLoopback。", "placeholder": "例如 https://projects.example.com" },
+    "pmtool.allowInsecureLoopback": { "label": "允许明文 HTTP（仅回环）", "help": "默认关闭。只在本机回环地址（localhost / 127.0.0.1 / ::1）上跑 OpenProject 时才可能需要开启；开启后凭据和任务内容都不加密，不得用于远程服务。" },
     "pmtool.projectId": { "label": "OpenProject 项目 ID", "help": "启用台账时必填：填写工作包所属项目的数字 ID，必须为正整数。" },
     "pmtool.typeId": { "label": "OpenProject 工作包类型 ID", "help": "启用台账时必填：填写该项目使用的工作包类型数字 ID，必须为正整数。" },
     "pmtool.authEnv": { "label": "凭据环境变量名", "help": "与 MCP 服务名二选一：填写网关环境中保存完整 Authorization 请求头的环境变量名称，不是凭据值。", "placeholder": "例如 SMTASK_OPENPROJECT_AUTH" },
@@ -78,6 +79,7 @@
         "properties": {
           "enabled": { "type": "boolean", "default": false },
           "baseUrl": { "type": "string", "minLength": 1 },
+          "allowInsecureLoopback": { "type": "boolean", "default": false },
           "projectId": { "type": "integer", "minimum": 1 },
           "typeId": { "type": "integer", "minimum": 1 },
           "authEnv": { "type": "string", "minLength": 1 },
