@@ -55,41 +55,41 @@ await test("explicit complete configuration is validated and copied", async () =
   assert.deepEqual(validatePmtoolOptions({ enabled: false, baseUrl: "not needed" }), { enabled: false });
 });
 
-await test("cleartext HTTP is refused for any non-loopback host", async () => {
-  // 请求会带上 Authorization 头和任务正文，明文 HTTP 只允许回环地址；
-  // 域名一律不算回环——它解析到哪由 DNS 决定，配置阶段无法证明。
+await test("cleartext HTTP requires an explicit opt-in", async () => {
+  // 请求会带上 Authorization 头和任务正文，默认只走 HTTPS。
+  // 内网 OpenProject 常常只提供 HTTP，所以留了开关，但必须显式打开。
   for (const baseUrl of [
-    "http://projects.example.test", "http://127.0.0.1.evil.test", "http://localhost.evil.test",
-    "http://192.0.2.10:8080", "http://[2001:db8::1]",
+    "http://projects.example.test", "http://127.0.0.1:8080",
+    "http://localhost:3000", "http://192.0.2.10:8080", "http://openproject.example.internal",
   ]) {
-    for (const allowInsecureLoopback of [undefined, true]) {
-      assert.throws(() => validatePmtoolOptions({ ...options, baseUrl, allowInsecureLoopback }), /HTTPS/, baseUrl);
+    for (const allowInsecureHttp of [undefined, false]) {
+      assert.throws(() => validatePmtoolOptions({ ...options, baseUrl, allowInsecureHttp }), /allowInsecureHttp/, baseUrl);
     }
-  }
-  // 回环地址要显式开启才放行；不开启时仍然拒绝
-  for (const baseUrl of ["http://127.0.0.1:8080", "http://localhost:3000", "http://[::1]:8080", "http://127.1/"]) {
-    assert.throws(() => validatePmtoolOptions({ ...options, baseUrl }), /allowInsecureLoopback/, baseUrl);
-    const config = validatePmtoolOptions({ ...options, baseUrl, allowInsecureLoopback: true });
-    assert.equal(config.insecureLoopback, true);
+    const config = validatePmtoolOptions({ ...options, baseUrl, allowInsecureHttp: true });
+    assert.equal(config.insecureHttp, true);
+    assert.equal(config.baseUrl, baseUrl);
   }
   // HTTPS 一直是默认路径，不带上明文标记
-  assert.equal(validatePmtoolOptions({ ...options, baseUrl: "https://projects.example.test" }).insecureLoopback, undefined);
+  const secure = validatePmtoolOptions({ ...options, baseUrl: "https://projects.example.test" });
+  assert.equal(secure.insecureHttp, undefined);
+  assert.equal(secure.allowInsecureHttp, undefined);
   // 拒绝发生在读取凭据和发起请求之前
   const f = fake([]);
   const warnLogs = [];
   const strictApi = { ...api, logger: { warn: (text) => warnLogs.push(text) } };
-  assert.throws(() => createSync({ api: strictApi, options: { ...options, baseUrl: "http://projects.example.test" }, fetchImpl: f.fetchImpl }), /HTTPS/);
+  assert.throws(() => createSync({ api: strictApi, options: { ...options, baseUrl: "http://projects.example.test" }, fetchImpl: f.fetchImpl }), /allowInsecureHttp/);
   assert.equal(f.calls.length, 0);
   assert.deepEqual(warnLogs, []);
 });
 
-await test("loopback cleartext is announced once so the risk is visible", async () => {
+await test("cleartext HTTP is announced once so the risk is visible", async () => {
   const warnLogs = [];
-  const loopbackApi = { ...api, logger: { warn: (text) => warnLogs.push(text) } };
+  const httpApi = { ...api, logger: { warn: (text) => warnLogs.push(text) } };
   const f = fake([response(201, { id: 27 })]);
-  const sync = createSync({ api: loopbackApi, options: { ...options, baseUrl: "http://127.0.0.1:8080/", allowInsecureLoopback: true }, fetchImpl: f.fetchImpl });
+  const sync = createSync({ api: httpApi, options: { ...options, baseUrl: "http://127.0.0.1:8080/", allowInsecureHttp: true }, fetchImpl: f.fetchImpl });
   assert.equal(warnLogs.length, 1);
   assert.match(warnLogs[0], /明文 HTTP/);
+  assert.match(warnLogs[0], /http:\/\/127\.0\.0\.1:8080/, "告警要写清是哪个地址");
   assert.equal(await sync.createWorkPackage(row), 27);
   assert.equal(f.calls[0].url, "http://127.0.0.1:8080/api/v3/projects/17/work_packages");
   assert.equal(warnLogs.length, 1, "每次请求不再重复告警");
@@ -97,13 +97,13 @@ await test("loopback cleartext is announced once so the risk is visible", async 
 
 await test("validated options can be re-validated by the sync factory", async () => {
   // 配置先经 readOptions 校验，再原样传给 createSync；这条链路不能因为
-  // 规范化时丢掉了 allowInsecureLoopback 而在第二步被拒绝。
-  const normalized = validatePmtoolOptions({ ...options, baseUrl: "http://127.0.0.1:8080", allowInsecureLoopback: true });
-  assert.equal(normalized.allowInsecureLoopback, true);
+  // 规范化时丢掉了 allowInsecureHttp 而在第二步被拒绝。
+  const normalized = validatePmtoolOptions({ ...options, baseUrl: "http://127.0.0.1:8080", allowInsecureHttp: true });
+  assert.equal(normalized.allowInsecureHttp, true);
   const config = validatePmtoolOptions(normalized);
   assert.equal(config.baseUrl, "http://127.0.0.1:8080");
   const https = validatePmtoolOptions(validatePmtoolOptions(options));
-  assert.equal(https.allowInsecureLoopback, undefined);
+  assert.equal(https.allowInsecureHttp, undefined);
 });
 
 await test("create uses custom project type status URL and auth exactly once", async () => {
