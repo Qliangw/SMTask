@@ -50,7 +50,7 @@ openclaw plugins install ./SMTask --link --no-enable
 - `maxRejects`：累计打回上限，默认 2，范围 1–5。
 - `escalationAgent`：可省略；达到上限后直接交用户决定。
 - `escalation.autoAct`：默认 `false`，顾问 agent 只给建议，重派/取消由用户确认；设为 `true` 恢复全自动（顾问 agent 的 retry/cancel 直接执行）。需先配置 `escalationAgent`。全自动模式下顾问 agent 会看到执行者 agent 交活内容（不可信证据），请自行权衡注入风险。
-- `pmtool.baseUrl`：必须使用 HTTPS。同步请求会携带 Authorization 凭据和任务正文，明文 HTTP 只在回环地址（`localhost` / `127.0.0.1` / `::1`）上可用，且必须额外设置 `pmtool.allowInsecureLoopback: true`；该模式下凭据与任务内容不加密，台账初始化时会写一条告警。
+- `pmtool.baseUrl`：默认必须使用 HTTPS——同步请求会携带 Authorization 凭据和任务正文。若 OpenProject 只提供 HTTP（内网常见），需显式设置 `pmtool.allowInsecureHttp: true`；该模式下凭据与任务内容不加密，台账初始化时会写一条告警。未开启时 HTTP 地址会被直接拒绝。
 - 完整配置字段见 [openclaw.plugin.json](openclaw.plugin.json)。
 
 配置好后启用：
