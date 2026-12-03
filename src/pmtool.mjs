@@ -15,12 +15,43 @@ export const STATE_NOTE = {
 const positiveId = (value) => Number.isSafeInteger(value) && value > 0;
 const validWorkPackageId = (value) => positiveId(value) || (typeof value === "string" && /^[1-9]\d*$/.test(value) && positiveId(Number(value)));
 
+/**
+ * 判断 URL 主机名是否是回环地址。
+ * 只认字面量：域名一律不算（localhost 以外的名字可能解析到任意地址，由 DNS 决定，
+ * 配置校验阶段无法证明安全）。URL 解析器已把 127.1、2130706433 等写法规范成点分十进制。
+ */
+function isLoopbackHost(hostname) {
+  const host = String(hostname ?? "").toLowerCase().replace(/\.$/, "");
+  if (host === "localhost") return true;
+  if (host.startsWith("[") && host.endsWith("]")) {
+    const v6 = host.slice(1, -1);
+    if (v6 === "::1") return true;
+    // IPv4 映射地址（::ffff:127.x.x.x）规范化后是 ::ffff:7fxx:xxxx，仍需按回环判定。
+    const mapped = v6.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (!mapped) return false;
+    const hi = parseInt(mapped[1], 16);
+    return hi >> 8 === 127;
+  }
+  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  return Boolean(v4) && Number(v4[1]) === 127;
+}
+
 export function validatePmtoolOptions(options = {}) {
   if (options.enabled !== true) return { enabled: false };
   let url;
   try { url = new URL(options.baseUrl); } catch { throw new Error("OpenProject baseUrl 必须是完整 HTTP(S) 地址"); }
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
     throw new Error("OpenProject baseUrl 不允许凭据、查询参数或片段");
+  }
+  // 请求会带上 Authorization 头和任务正文，明文 HTTP 只在回环地址上才可以接受：
+  // 回环流量不出主机，其余地址一律要求 TLS。回环例外还必须显式开启，避免随手写成 http://。
+  if (url.protocol === "http:") {
+    if (!isLoopbackHost(url.hostname)) {
+      throw new Error("OpenProject baseUrl 必须使用 HTTPS；明文 HTTP 只允许回环地址（localhost / 127.0.0.1 / ::1）");
+    }
+    if (options.allowInsecureLoopback !== true) {
+      throw new Error("OpenProject baseUrl 使用明文 HTTP 需显式设置 allowInsecureLoopback 为 true；凭据与任务内容不会被加密");
+    }
   }
   if (!positiveId(options.projectId) || !positiveId(options.typeId)) {
     throw new Error("OpenProject projectId/typeId 必须是正整数");
@@ -39,6 +70,9 @@ export function validatePmtoolOptions(options = {}) {
     projectId: options.projectId,
     typeId: options.typeId,
     statusMap: Object.fromEntries(STATES.map((state) => [state, options.statusMap[state]])),
+    // 保留下发结果可被再次校验（配置先经 readOptions 再到 createSync），
+    // 因此把显式选项连同判定结果一起带回。
+    ...(url.protocol === "http:" ? { allowInsecureLoopback: true, insecureLoopback: true } : {}),
     ...(authEnv ? { authEnv } : { mcpServer }),
   };
 }
@@ -64,6 +98,9 @@ export function createSync({ api, options = {}, fetchImpl = globalThis.fetch, ti
   const config = validatePmtoolOptions(options);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) throw new Error("OpenProject timeoutMs 无效");
   let lastFailure = null;
+  if (config.insecureLoopback) {
+    try { api?.logger?.warn?.("[smtask/openproject] 台账地址为明文 HTTP（回环），凭据与任务内容不做传输加密"); } catch {}
+  }
   const fail = (error) => {
     const reason = error instanceof SyncError ? error.message : "OpenProject 操作失败，未输出远端错误内容";
     lastFailure = reason;
